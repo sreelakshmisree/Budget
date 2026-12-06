@@ -132,10 +132,33 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
       <div class="stat"><div class="small muted">Transactions</div><div class="v" id="count">–</div></div>
     </div>
   </div>
-  <h2>Categories</h2>
+  <h2>Categories <span style="text-transform:none;font-weight:400;letter-spacing:0">· tap one for details</span></h2>
   <div class="card" id="cats"></div>
   <h2>Recent</h2>
   <div class="card" id="recent"></div>
+</section>
+
+<!-- CATEGORY DETAIL -->
+<section id="v-cat" class="view">
+  <div class="row between" style="margin-bottom:10px">
+    <button class="btn ghost" style="width:auto;margin:0;padding:8px 14px" onclick="catBackBtn()">‹ Back</button>
+    <b id="cvTitle" style="font-size:20px"></b><span style="width:70px"></span>
+  </div>
+  <div class="card">
+    <div class="row between"><span class="muted" id="cvSpentLabel">Spent</span><span id="cvPill" class="pill"></span></div>
+    <div class="big" id="cvSpent">–</div>
+    <div class="bar" id="cvBar"><i></i></div>
+    <div class="small muted" id="cvText" style="margin-top:6px"></div>
+    <div class="stats">
+      <div class="stat"><div class="small muted" id="cvLeftLabel">Left in budget</div><div class="v" id="cvLeft">–</div></div>
+      <div class="stat"><div class="small muted">Transactions</div><div class="v" id="cvCount">–</div></div>
+    </div>
+  </div>
+  <div id="cvSubsWrap"><h2>Sub-categories</h2><div class="card" id="cvSubs"></div></div>
+  <h2>By note</h2>
+  <div class="card" id="cvNotes"></div>
+  <h2>Transactions</h2>
+  <div id="cvTx"></div>
 </section>
 
 <!-- ACTIVITY -->
@@ -177,7 +200,7 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
   <div class="card">
     <button class="btn ghost" style="margin-top:0" onclick="exportCsv()">Export CSV</button>
   </div>
-  <p class="small muted" style="text-align:center;margin-top:20px">Budget Tracker PWA · v7</p>
+  <p class="small muted" style="text-align:center;margin-top:20px">Budget Tracker PWA · v8</p>
 </section>
 
 <button class="fab" onclick="openAdd()" aria-label="Add transaction">+</button>
@@ -476,8 +499,9 @@ function render(){
   }).filter(r => r.spent || r.limit || r.subs.length).sort((a,b) => b.spent - a.spent);
   const catLine = (r, sub) => {
     const p = r.limit ? Math.round(r.spent / r.limit * 100) : 0;
-    return `<div class="cat${sub ? ' sub' : ''}"><div class="row between"><span>${esc(iconFor(r.c))} ${esc(r.c)}</span>
-      <span>${money(r.spent)}${r.limit ? ` <span class="muted small">/ ${money(r.limit)}</span>` : ''}</span></div>
+    const target = r.c.replace(/ \(general\)$/, '');
+    return `<div class="cat${sub ? ' sub' : ''}" style="cursor:pointer" onclick="event.stopPropagation();openCatView(${esc(JSON.stringify(target))})"><div class="row between"><span>${esc(iconFor(r.c))} ${esc(r.c)}</span>
+      <span>${money(r.spent)}${r.limit ? ` <span class="muted small">/ ${money(r.limit)}</span>` : ''} <span class="muted">›</span></span></div>
       ${r.limit ? `<div class="bar ${levelClass(p)}"><i style="width:${Math.min(p,100)}%"></i></div>` : ''}</div>`;
   };
   document.getElementById('cats').innerHTML = rows.length ? rows.map(r => {
@@ -498,7 +522,7 @@ function render(){
   const recent = sortTx(monthTx).slice(0, custom ? 10 : 6);
   document.getElementById('recent').innerHTML = recent.length ? recent.map(txRow).join('') : '<div class="empty">Tap + to add your first expense.</div>';
 
-  renderActivity(); renderBudgetForm(); renderSettings();
+  renderActivity(); renderBudgetForm(); renderSettings(); renderCatView();
 }
 
 function sortTx(list){ return list.slice().sort((a,b) => (b.date + (b.created||b.id)).localeCompare(a.date + (a.created||a.id))); }
@@ -546,12 +570,87 @@ function renderSettings(){
   renderCatList();
 }
 
+/* ================= Category detail ================= */
+let catView = '', catStack = [];
+function openCatView(c){
+  const inCat = document.getElementById('v-cat').classList.contains('on');
+  if (inCat && catView) catStack.push(catView); else catStack = [];
+  catView = c; renderCatView(); go('cat');
+}
+function catBackBtn(){ if (catStack.length){ catView = catStack.pop(); renderCatView(); window.scrollTo(0,0); } else go('home'); }
+function renderCatView(){
+  if (!catView) return;
+  const c = catView, custom = period.mode === 'custom', cyc = period.mode === 'cycle' ? curCycle() : null;
+  const subs = catsList().filter(x => parentOf(x, state.categories) === c);
+  const fam = [c].concat(subs);
+  const list = sortTx(state.txs.filter(t => t.type !== 'income' && fam.includes(t.category) && inPeriod(t.date)));
+  const spent = list.reduce((t, x) => t + Number(x.amount), 0);
+  const parent = parentOf(c, state.categories);
+  document.getElementById('cvTitle').textContent = `${iconFor(c)} ${c}`;
+  document.getElementById('cvSpentLabel').textContent = (parent ? parent + ' › ' : '') + (custom ? 'Spent in this period' : cyc ? 'Spent this cycle' : 'Spent this month');
+  document.getElementById('cvSpent').textContent = money(spent);
+  document.getElementById('cvCount').textContent = list.length;
+
+  // against budget
+  const limit = custom ? 0 : Number(state.budgets[c]) || 0;
+  const bar = document.getElementById('cvBar'), pill = document.getElementById('cvPill'), left = document.getElementById('cvLeft');
+  if (limit){
+    const p = Math.round(spent / limit * 100), l = limit - spent;
+    bar.style.display = ''; bar.className = 'bar ' + levelClass(p); bar.firstElementChild.style.width = Math.min(p,100) + '%';
+    pill.className = 'pill ' + levelClass(p); pill.textContent = p + '% of budget';
+    document.getElementById('cvText').textContent = `Budget ${money(limit)}` + (subs.length ? ' (including sub-categories)' : '');
+    document.getElementById('cvLeftLabel').textContent = l >= 0 ? 'Left in budget' : 'Over budget';
+    left.textContent = money(Math.abs(l)); left.style.color = l < 0 ? 'var(--bad)' : '';
+  } else {
+    bar.style.display = 'none'; pill.className = 'pill'; left.style.color = '';
+    pill.textContent = custom ? 'Custom period' : 'No budget';
+    document.getElementById('cvText').innerHTML = custom ? 'Budgets apply to Salary cycle and Month views' : `<a href="#" onclick="go('budgets');return false">Set a budget for ${esc(c)} →</a>`;
+    document.getElementById('cvLeftLabel').textContent = 'Left in budget'; left.textContent = '—';
+  }
+
+  // sub-categories
+  document.getElementById('cvSubsWrap').style.display = subs.length ? '' : 'none';
+  if (subs.length){
+    const rows = [c].concat(subs).map(x => {
+      const sp = list.filter(t => t.category === x).reduce((t, y) => t + Number(y.amount), 0);
+      return { x, sp, lim: x === c || custom ? 0 : Number(state.budgets[x]) || 0 };
+    }).filter(r => r.sp || r.lim).sort((a,b) => b.sp - a.sp);
+    document.getElementById('cvSubs').innerHTML = rows.length ? rows.map(r => {
+      const p = r.lim ? Math.round(r.sp / r.lim * 100) : 0;
+      return `<div class="cat" style="cursor:pointer" ${r.x === c ? '' : `onclick='openCatView(${esc(JSON.stringify(r.x))})'`}><div class="row between">
+        <span>${esc(iconFor(r.x))} ${esc(r.x === c ? c + ' (general)' : r.x)}</span>
+        <span>${money(r.sp)}${r.lim ? ` <span class="muted small">/ ${money(r.lim)}</span>` : ''}${r.x === c ? '' : ' <span class="muted">›</span>'}</span></div>
+        ${r.lim ? `<div class="bar ${levelClass(p)}"><i style="width:${Math.min(p,100)}%"></i></div>` : ''}</div>`;
+    }).join('') : '<div class="empty">No spending yet.</div>';
+  }
+
+  // by note
+  const notes = {};
+  list.forEach(t => { const k = (t.note || '').trim() || '(no note)'; (notes[k] = notes[k] || { amt:0, n:0 }); notes[k].amt += Number(t.amount); notes[k].n++; });
+  const nk = Object.keys(notes).sort((a,b) => notes[b].amt - notes[a].amt);
+  document.getElementById('cvNotes').innerHTML = nk.length ? nk.map(k => {
+    const share = spent ? Math.round(notes[k].amt / spent * 100) : 0;
+    return `<div class="cat"><div class="row between"><span class="${k === '(no note)' ? 'muted' : ''}">${esc(k)} <span class="muted small">· ${notes[k].n}</span></span>
+      <span>${money(notes[k].amt)} <span class="muted small">${share}%</span></span></div>
+      <div class="bar"><i style="width:${share}%;background:var(--brand)"></i></div></div>`;
+  }).join('') : '<div class="empty">No spending yet.</div>';
+
+  // transactions
+  let html = '', day = '';
+  list.forEach(x => {
+    if (x.date !== day){ if (day) html += '</div>'; day = x.date;
+      html += `<div class="day">${new Date(x.date+'T12:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})}</div><div class="card" style="padding:0 16px">`; }
+    html += txRow(x);
+  });
+  document.getElementById('cvTx').innerHTML = list.length ? html + '</div>' : `<div class="card empty">No ${esc(c)} transactions in ${periodLabel()}.</div>`;
+}
+
 /* ================= Navigation & UI ================= */
 function go(v){
   document.querySelectorAll('.view').forEach(e => e.classList.toggle('on', e.id === 'v-' + v));
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelector('.fab').style.display = (v === 'home' || v === 'activity') ? '' : 'none';
-  document.getElementById('periodBar').style.display = (v === 'home' || v === 'activity') ? '' : 'none';
+  document.getElementById('periodBar').style.display = (v === 'home' || v === 'activity' || v === 'cat') ? '' : 'none';
   window.scrollTo(0,0);
 }
 function shiftMonth(d){
