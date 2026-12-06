@@ -131,13 +131,33 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
       <div class="stat"><div class="small muted">Income</div><div class="v" id="income">–</div></div>
       <div class="stat"><div class="small muted">Transactions</div><div class="v" id="count">–</div></div>
     </div>
-    <div class="small" id="savedLine" style="margin-top:12px;color:var(--ok);font-weight:600;display:none"></div>
+    <div class="small" id="savedLine" style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--bg);color:var(--ok);font-weight:600;cursor:pointer" onclick="go('sav')"></div>
   </div>
-  <div id="acctHomeWrap"><h2>Accounts</h2><div class="card" id="acctHome"></div></div>
+  <div id="acctHomeWrap"><div class="row between"><h2>Accounts</h2><a href="#" class="small" style="margin:22px 4px 8px;color:var(--brand)" onclick="openBal();return false">Set starting balances</a></div>
+  <div class="card" id="acctHome"></div></div>
   <h2>Categories <span style="text-transform:none;font-weight:400;letter-spacing:0">· tap one for details</span></h2>
   <div class="card" id="cats"></div>
   <h2>Recent</h2>
   <div class="card" id="recent"></div>
+</section>
+
+<!-- SAVINGS -->
+<section id="v-sav" class="view">
+  <div class="row between" style="margin-bottom:10px">
+    <button class="btn ghost" style="width:auto;margin:0;padding:8px 14px" onclick="go('home')">‹ Back</button>
+    <b style="font-size:20px">🐖 Savings</b><span style="width:70px"></span>
+  </div>
+  <div class="card">
+    <div class="muted" id="svLabel">Saved this cycle</div>
+    <div class="big" id="svTotal" style="color:var(--ok)">–</div>
+    <div id="svBreak"></div>
+  </div>
+  <h2>Savings accounts</h2>
+  <div class="card" id="svAccts"></div>
+  <h2 id="svHistTitle">Last 6 cycles</h2>
+  <div class="card" id="svHist"></div>
+  <h2>Savings transactions</h2>
+  <div id="svTx"></div>
 </section>
 
 <!-- CATEGORY DETAIL -->
@@ -210,7 +230,7 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
   <div class="card">
     <button class="btn ghost" style="margin-top:0" onclick="exportCsv()">Export CSV</button>
   </div>
-  <p class="small muted" style="text-align:center;margin-top:20px">Budget Tracker PWA · v11</p>
+  <p class="small muted" style="text-align:center;margin-top:20px">Budget Tracker PWA · v12</p>
 </section>
 
 <button class="fab" onclick="openAdd()" aria-label="Add transaction">+</button>
@@ -338,6 +358,17 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
   <button class="btn danger" id="aDel" onclick="deleteAcct()">Delete account</button>
 </div>
 
+<div class="sheet-bg" id="balBg" onclick="closeBal()"></div>
+<div class="sheet" id="balSheet">
+  <div class="grab"></div>
+  <div class="row between"><b style="font-size:18px">Starting balances</b><button class="btn ghost" style="width:auto;margin:0;padding:8px 14px" onclick="closeBal()">Close</button></div>
+  <p class="small muted" style="margin:8px 0 0">Enter how much each account had at the start of the day below. Only transactions from that date on change the balance. Leave an account blank to keep it as it is.</p>
+  <label for="bDate">Start date</label>
+  <input id="bDate" type="date">
+  <div id="balRows"></div>
+  <button class="btn" onclick="saveBal()">Save balances</button>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script src="shared.js"></script>
@@ -384,7 +415,13 @@ function cycleFor(d){
   const B = cycleStarts(), today = isoDate(new Date()), sal = new Set(salaryDates());
   let start = B[0], next = null;
   for (const b of B){ if (b <= d) start = b; else { next = b; break; } }
-  if (!start || start > d) start = d;
+  if (!start || start > d){                                   // before any data: use the assumed salary day
+    const dt = new Date(d + 'T12:00');
+    start = isoDate(new Date(dt.getFullYear(), dt.getMonth() - (dt.getDate() < salaryDay() ? 1 : 0), salaryDay()));
+    const sd = new Date(start + 'T12:00'), nextExp = isoDate(new Date(sd.getFullYear(), sd.getMonth() + 1, salaryDay()));
+    const nb = B.find(b => b > start);
+    next = nb && nb < nextExp ? nb : nextExp;
+  }
   let end = next ? addDays(next, -1) : addDays(start, 30), waiting = false;
   if (start <= today && today <= end){                                           // the current cycle
     const sd = new Date(start + 'T12:00');
@@ -443,13 +480,25 @@ function acctById(id){ return getAccounts().find(a => a.id === id) || getAccount
 function acctName(id){ const a = getAccounts().find(x => x.id === id); return a ? a.name : (id ? 'Deleted account' : getAccounts()[0].name); }
 function multiAcct(){ return getAccounts().length > 1; }
 /** Account whose last-4 digits or auto-match words appear in the text ('' if none). Most matches wins. */
-function acctFor(text){
+const GENERIC_WORDS = ['bank','account','acc','current','savings','saving','main','card','salary','the','and','islamic','national'];
+// Distinctive words from account names (e.g. "Kunooz" from "EIB Kunooz"); words shared by two accounts (like "EIB") don't count.
+function nameWords(a){
+  const toks = n => String(n || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !GENERIC_WORDS.includes(w));
+  const others = getAccounts().filter(x => x.id !== a.id).flatMap(x => toks(x.name));
+  return toks(a.name).filter(w => !others.includes(w));
+}
+function acctFor(text, useNames){
   const t = String(text || '');
   let best = '', bestScore = 0;
   getAccounts().forEach(a => {
     let score = String(a.digits || '').split(',').map(d => d.trim()).filter(d => /^\d{3,6}$/.test(d))
       .filter(d => new RegExp('(^|[^0-9])' + d + '([^0-9]|$)').test(t)).length * 10;           // card digits are a strong match
     score += String(a.words || '').split(',').map(w => w.trim()).filter(Boolean).filter(w => keywordHit_(w, t)).reduce((n, w) => n + w.length, 0);
+    if (useNames){
+      score += nameWords(a).filter(w => keywordHit_(w, t)).reduce((n, w) => n + w.length, 0);
+      const full = a.name.toLowerCase().replace(/\s+/g, ' ').trim();                 // whole name, e.g. "eib current"
+      if (full.length >= 4 && t.toLowerCase().replace(/\s+/g, ' ').includes(full)) score += full.length + 5;
+    }
     if (score > bestScore){ best = a.id; bestScore = score; }
   });
   return best;
@@ -529,7 +578,9 @@ function seedV2(){
   if (list && list.length){
     const defs = defaultCategories();
     ['Send Home', 'Savings'].forEach(main => {
-      if (!list.some(c => c.name.toLowerCase() === main.toLowerCase())){
+      const have = list.find(c => c.name.toLowerCase() === main.toLowerCase());
+      if (have){ const d = defs.find(x => x.name === main); if (d.kind && !have.kind) have.kind = d.kind; if (d.fx && !have.fx) have.fx = d.fx; have.parent = ''; }
+      else {
         const oi = list.findIndex(c => c.name === 'Other');
         list.splice(oi >= 0 ? oi : list.length, 0, Object.assign({}, defs.find(d => d.name === main)));
       }
@@ -626,18 +677,15 @@ function render(){
   }).join('') : `<div class="empty">No spending in ${custom ? 'this period' : cyc ? 'this cycle' : 'this month'}.</div>`;
 
   // savings: savings categories + money moved into savings accounts
-  const toSav = monthTx.filter(t => t.type === 'transfer' && acctById(t.toAccount).kind === 'savings' && acctById(accountOf(t)).kind !== 'savings').reduce((a, t) => a + Number(t.amount), 0)
-              - monthTx.filter(t => t.type === 'transfer' && acctById(accountOf(t)).kind === 'savings' && acctById(t.toAccount).kind !== 'savings').reduce((a, t) => a + Number(t.amount), 0);
-  const savBits = [];
-  catsList().filter(c => isSaving(c) && s.byCat[c]).forEach(c => savBits.push(`${c} ${money(s.byCat[c])}`));
-  if (toSav) savBits.push(`to savings accounts ${money(toSav)}`);
-  const savTot = s.saved + toSav, sl = document.getElementById('savedLine');
-  sl.style.display = savTot ? '' : 'none';
-  sl.innerHTML = `🐖 Saved ${custom ? 'in this period' : cyc ? 'this cycle' : 'this month'}: ${money(savTot)}<div class="muted" style="font-weight:400">${esc(savBits.join(' · '))}</div>`;
+  const sv = savingsOf(monthTx), sl = document.getElementById('savedLine');
+  const savBits = Object.keys(sv.cats).map(c => `${c} ${money(sv.cats[c])}`).concat(Object.keys(sv.accts).map(id => `→ ${acctName(id)} ${money(sv.accts[id])}`));
+  const inSav = getAccounts().filter(a => a.kind === 'savings').reduce((t, a) => t + acctBalance(a.id), 0);
+  sl.innerHTML = `<div class="row between"><span>🐖 Saved ${custom ? 'in this period' : cyc ? 'this cycle' : 'this month'}: ${money(sv.total)}</span><span class="muted">›</span></div>
+    <div class="muted" style="font-weight:400">${savBits.length ? esc(savBits.join(' · ')) : 'Nothing saved yet — record Cash/Online savings or a Transfer to a savings account'}${getAccounts().some(a => a.kind === 'savings') ? ` · In savings accounts: ${money(inSav)}` : ''}</div>`;
 
   // accounts
-  document.getElementById('acctHomeWrap').style.display = multiAcct() ? '' : 'none';
-  if (multiAcct()){
+  document.getElementById('acctHomeWrap').style.display = '';
+  {
     const saved = monthTx.filter(t => t.type === 'transfer' && acctById(t.toAccount).kind === 'savings' && acctById(accountOf(t)).kind !== 'savings').reduce((a, t) => a + Number(t.amount), 0)
                 - monthTx.filter(t => t.type === 'transfer' && acctById(accountOf(t)).kind === 'savings' && acctById(t.toAccount).kind !== 'savings').reduce((a, t) => a + Number(t.amount), 0);
     const per = custom ? 'this period' : cyc ? 'this cycle' : 'this month';
@@ -654,7 +702,7 @@ function render(){
   const recent = sortTx(monthTx).slice(0, custom ? 10 : 6);
   document.getElementById('recent').innerHTML = recent.length ? recent.map(txRow).join('') : '<div class="empty">Tap + to add your first expense.</div>';
 
-  renderActivity(); renderBudgetForm(); renderSettings(); renderCatView();
+  renderActivity(); renderBudgetForm(); renderSettings(); renderCatView(); renderSavView();
 }
 
 function sortTx(list){ return list.slice().sort((a,b) => (b.date + (b.created||b.id)).localeCompare(a.date + (a.created||a.id))); }
@@ -708,6 +756,89 @@ function renderSettings(){
   if (!sd.options.length) sd.innerHTML = Array.from({length:28}, (_, i) => `<option value="${i+1}">${i+1}</option>`).join('');
   sd.value = salaryDay();
   renderCatList();
+}
+
+/* ================= Savings ================= */
+// What counts as saved: expenses in savings categories + net transfers from spending accounts into savings accounts.
+function savingsOf(list){
+  const cats = {}, accts = {};
+  let total = 0;
+  list.forEach(t => {
+    const a = Number(t.amount) || 0;
+    if (t.type === 'expense' && isSaving(t.category)){ cats[t.category] = (cats[t.category] || 0) + a; total += a; }
+    if (t.type === 'transfer'){
+      const fromSav = acctById(accountOf(t)).kind === 'savings', toSav = acctById(t.toAccount).kind === 'savings';
+      if (toSav && !fromSav){ accts[t.toAccount] = (accts[t.toAccount] || 0) + a; total += a; }
+      if (fromSav && !toSav){ accts[accountOf(t)] = (accts[accountOf(t)] || 0) - a; total -= a; }
+    }
+  });
+  return { cats, accts, total };
+}
+function isSavingTx(t){
+  if (t.type === 'expense') return isSaving(t.category);
+  return t.type === 'transfer' && (acctById(accountOf(t)).kind === 'savings') !== (acctById(t.toAccount).kind === 'savings');
+}
+function renderSavView(){
+  const custom = period.mode === 'custom', cyc = period.mode === 'cycle' ? curCycle() : null;
+  const list = state.txs.filter(t => inPeriod(t.date)), sv = savingsOf(list);
+  document.getElementById('svLabel').textContent = 'Saved ' + (custom ? 'in this period' : cyc ? 'this cycle' : 'this month');
+  document.getElementById('svTotal').textContent = (sv.total < 0 ? '−' : '') + money(Math.abs(sv.total));
+  const rows = Object.keys(sv.cats).map(c => [iconFor(c) + ' ' + c, sv.cats[c]]).concat(Object.keys(sv.accts).map(id => ['🔁 Transfers to ' + acctName(id), sv.accts[id]]));
+  document.getElementById('svBreak').innerHTML = rows.length ? rows.map(r => `<div class="cat"><div class="row between"><span>${esc(r[0])}</span><span>${r[1] < 0 ? '−' : ''}${money(Math.abs(r[1]))}</span></div></div>`).join('')
+    : '<div class="small muted" style="margin-top:8px">Nothing yet. Add an expense in Cash savings / Online savings, or a Transfer into a savings account.</div>';
+  const sa = getAccounts().filter(a => a.kind === 'savings');
+  document.getElementById('svAccts').innerHTML = sa.length ? sa.map(a => `<div class="cat"><div class="row between"><span>🐖 ${esc(a.name)}</span><b>${money(acctBalance(a.id))}</b></div>
+      ${a.since ? `<div class="small muted">Started with ${money(Number(a.opening) || 0)} on ${fmtDay(a.since, true)}</div>` : '<div class="small muted">No starting balance set</div>'}</div>`).join('')
+    + (sa.length > 1 ? `<div class="row between" style="padding-top:10px"><b>Total</b><b>${money(sa.reduce((t, a) => t + acctBalance(a.id), 0))}</b></div>` : '')
+    + `<a href="#" class="small" style="display:block;margin-top:10px;color:var(--brand)" onclick="openBal();return false">Set starting balances</a>`
+    : `<div class="small muted">No savings account yet. In Settings → Accounts, set EIB Kunooz (or any account) to 🐖 Savings.</div>`;
+  // history: last 6 cycles (or months)
+  const hist = [];
+  if (period.mode === 'month' || custom){
+    const d = new Date();
+    for (let k = 0; k < 6; k++){ const m = isoDate(new Date(d.getFullYear(), d.getMonth() - k, 1)).slice(0, 7);
+      hist.push([monthName(m), savingsOf(state.txs.filter(t => monthKey(t.date) === m)).total]); }
+    document.getElementById('svHistTitle').textContent = 'Last 6 months';
+  } else {
+    let c = cycleFor(isoDate(new Date()));
+    for (let k = 0; k < 6; k++){
+      hist.push([fmtDay(c.start) + ' – ' + fmtDay(c.end), savingsOf(state.txs.filter(t => t.date >= c.start && t.date <= c.end)).total]);
+      c = cycleFor(addDays(c.start, -1));
+    }
+    document.getElementById('svHistTitle').textContent = 'Last 6 salary cycles';
+  }
+  const mx = Math.max(1, ...hist.map(h => Math.abs(h[1])));
+  document.getElementById('svHist').innerHTML = hist.map(h => `<div class="cat"><div class="row between"><span>${esc(h[0])}</span><span style="color:${h[1] > 0 ? 'var(--ok)' : 'inherit'}">${h[1] < 0 ? '−' : ''}${money(Math.abs(h[1]))}</span></div>
+    <div class="bar"><i style="width:${Math.round(Math.max(h[1], 0) / mx * 100)}%"></i></div></div>`).join('')
+    + `<div class="row between" style="padding-top:10px"><b>Total (6)</b><b>${money(hist.reduce((t, h) => t + h[1], 0))}</b></div>`;
+  const tx = sortTx(list.filter(isSavingTx));
+  let html = '', day = '';
+  tx.forEach(x => { if (x.date !== day){ if (day) html += '</div>'; day = x.date;
+    html += `<div class="day">${new Date(x.date+'T12:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})}</div><div class="card" style="padding:0 16px">`; }
+    html += txRow(x); });
+  document.getElementById('svTx').innerHTML = tx.length ? html + '</div>' : `<div class="card empty">No savings in ${periodLabel()}.</div>`;
+}
+
+/* ----- Starting balances (all accounts at once) ----- */
+function openBal(){
+  const c = period.mode === 'cycle' && curCycle().real ? curCycle().start : period.mode === 'custom' ? period.from : period.mode === 'month' ? viewMonth + '-01' : isoDate(new Date()).slice(0, 8) + '01';
+  const sinces = getAccounts().map(a => a.since).filter(Boolean);
+  document.getElementById('bDate').value = sinces.length && sinces.every(x => x === sinces[0]) ? sinces[0] : c;
+  document.getElementById('balRows').innerHTML = getAccounts().map(a => `<label for="bal_${esc(a.id)}">${acctIcon(a)} ${esc(a.name)}${a.since ? ` <span class="muted">(now ${money(acctBalance(a.id))})</span>` : ''}</label>
+    <input id="bal_${esc(a.id)}" data-id="${esc(a.id)}" type="number" inputmode="decimal" step="0.01" placeholder="Balance at start" value="${a.since ? (Number(a.opening) || 0) : ''}">`).join('');
+  document.getElementById('balSheet').classList.add('on'); document.getElementById('balBg').classList.add('on');
+}
+function closeBal(){ document.getElementById('balSheet').classList.remove('on'); document.getElementById('balBg').classList.remove('on'); }
+async function saveBal(){
+  const date = document.getElementById('bDate').value; if (!date){ toast('Pick a start date'); return; }
+  const list = getAccounts().map(a => Object.assign({}, a));
+  document.querySelectorAll('#balRows input').forEach(i => {
+    if (i.value.trim() === '') return;
+    const a = list.find(x => x.id === i.dataset.id); a.opening = Number(i.value); a.since = date;
+  });
+  closeBal();
+  await mutate({}, () => { state.accounts = list; });
+  toast('Balances saved ✓');
 }
 
 /* ================= Category detail ================= */
@@ -801,7 +932,7 @@ function go(v){
   document.querySelectorAll('.view').forEach(e => e.classList.toggle('on', e.id === 'v-' + v));
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelector('.fab').style.display = (v === 'home' || v === 'activity') ? '' : 'none';
-  document.getElementById('periodBar').style.display = (v === 'home' || v === 'activity' || v === 'cat') ? '' : 'none';
+  document.getElementById('periodBar').style.display = (v === 'home' || v === 'activity' || v === 'cat' || v === 'sav') ? '' : 'none';
   window.scrollTo(0,0);
 }
 function shiftMonth(d){
@@ -823,7 +954,10 @@ function setType(t){
   document.getElementById('trBox').style.display = tr ? '' : 'none';
   ['amtWrap','catWrap','merchWrap'].forEach(id => document.getElementById(id).style.display = tr ? 'none' : '');
   document.getElementById('acctWrap').style.display = !tr && multiAcct() ? '' : 'none';
-  if (tr && !document.querySelector('#trRows .trrow')) trInit();
+  if (tr && !document.querySelector('#trRows .trrow')){
+    trInit(document.getElementById('fAcct').value || undefined, undefined, parseFloat(document.getElementById('fAmount').value) || '');
+    if (editing) document.getElementById('trAddBtn').style.display = 'none';
+  }
   updateFx();
   const keep = document.getElementById('fCat').value; fillCatSelect();
   if ([...document.getElementById('fCat').options].some(o => o.value === keep)) document.getElementById('fCat').value = keep;
@@ -834,7 +968,7 @@ function autoFill(){
   if (editing) return;
   const text = document.getElementById('fMerchant').value + ' ' + document.getElementById('fNote').value;
   if (!text.trim()) return;
-  if (!acctTouched && multiAcct()){ const a = acctFor(text); if (a) document.getElementById('fAcct').value = a; }
+  if (!acctTouched && multiAcct()){ const a = acctFor(text, true); if (a) document.getElementById('fAcct').value = a; }
   if (!catTouched && txType === 'expense'){
     const c = guessCategoryFor(document.getElementById('fMerchant').value, document.getElementById('fNote').value, state.categories);
     if ([...document.getElementById('fCat').options].some(o => o.value === c)){ document.getElementById('fCat').value = c; updateFx(); }
@@ -1021,7 +1155,7 @@ function readStatement(){
   });
   stmtAcct = acctFor(document.getElementById('stmtText').value) || (settings.lastAcct && getAccounts().some(a => a.id === settings.lastAcct) ? settings.lastAcct : getAccounts()[0].id);
   // a row mentioning another account's digits is probably a transfer between your accounts
-  stmtRows.forEach(x => { const o = acctFor(x.description); if (o && o !== stmtAcct) x.category = (x.type === 'income' ? '__from:' : '__to:') + o; });
+  stmtRows.forEach(x => { const o = acctFor(x.description, true); if (o && o !== stmtAcct) x.category = (x.type === 'income' ? '__from:' : '__to:') + o; });
   document.getElementById('stmtAcct').innerHTML = acctOptions(stmtAcct);
   document.getElementById('stmtAcct').parentNode.querySelector('label[for=stmtAcct]').style.display = document.getElementById('stmtAcct').style.display = multiAcct() ? '' : 'none';
   document.getElementById('stmtInput').style.display = 'none';

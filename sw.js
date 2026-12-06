@@ -1,5 +1,5 @@
 // Offline support: cache the app files. Bump VERSION whenever you change any file.
-const VERSION = 'budget-v11';
+const VERSION = 'budget-v12';
 const FILES = ['./', './index.html', './shared.js', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
