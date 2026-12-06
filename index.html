@@ -228,9 +228,10 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
   </div>
   <h2>Data</h2>
   <div class="card">
-    <button class="btn ghost" style="margin-top:0" onclick="exportCsv()">Export CSV</button>
+    <button class="btn ghost" style="margin-top:0" onclick="openShare()">Share my setup with someone (no transactions)</button>
+    <button class="btn ghost" onclick="exportCsv()">Export CSV</button>
   </div>
-  <p class="small muted" style="text-align:center;margin-top:20px">Budget Tracker PWA · v12</p>
+  <p class="small muted" style="text-align:center;margin-top:20px">Budget Tracker PWA · v15</p>
 </section>
 
 <button class="fab" onclick="openAdd()" aria-label="Add transaction">+</button>
@@ -367,6 +368,16 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
   <input id="bDate" type="date">
   <div id="balRows"></div>
   <button class="btn" onclick="saveBal()">Save balances</button>
+</div>
+
+<div class="sheet-bg" id="shareBg" onclick="closeShare()"></div>
+<div class="sheet" id="shareSheet">
+  <div class="grab"></div>
+  <div class="row between"><b style="font-size:18px">Share my setup</b><button class="btn ghost" style="width:auto;margin:0;padding:8px 14px" onclick="closeShare()">Close</button></div>
+  <p class="small muted" style="margin:8px 0 0">Creates a link to this app with your <b>app setup only</b>: categories, sub-categories, keywords and the Savings / Send Home settings.</p>
+  <p class="small muted" style="margin:8px 0 0"><b>Never included:</b> transactions, balances, accounts, budgets, salary day or Send Home beneficiary names. The other person opens the link on their phone and gets their own empty app.</p>
+  <button class="btn" onclick="shareSetup()">Share link</button>
+  <p class="small muted" id="shareNote" style="margin:8px 0 0"></p>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -1119,8 +1130,26 @@ async function submitTx(){
   if (acctById(fields.account).kind !== 'savings'){ settings.lastAcct = fields.account; LS.set('bt_settings', settings); }
   closeSheet();
   if (editing){
-    const id = editing.id;
+    const id = editing.id, oldCat = editing.category;
     await mutate({ action:'update', id, fields }, () => Object.assign(state.txs.find(t => t.id === id), fields));
+    // Learn from the correction: same merchant → same category, now and in future
+    const m = fields.merchant.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (fields.type === 'expense' && oldCat !== fields.category && m.length >= 3){
+      const others = state.txs.filter(t => t.id !== id && t.type === 'expense' && (t.merchant || '').toLowerCase().replace(/\s+/g, ' ').trim() === m && t.category !== fields.category);
+      if (confirm(`Always put "${fields.merchant}" in ${fields.category}?` + (others.length ? `\nThis also moves ${others.length} other transaction(s) from this merchant.` : ''))){
+        await mutate({}, () => {
+          others.forEach(t => { t.category = fields.category; });
+          const list = effectiveCategories(state.categories).map(c => Object.assign({}, c));
+          list.forEach(c => { if (c.keywords) c.keywords = c.keywords.split(',').map(k => k.trim()).filter(k => k && k.toLowerCase() !== m).join(', '); });
+          const target = list.find(c => c.name === fields.category);
+          if (target) target.keywords = [target.keywords, m].filter(Boolean).join(', ');
+          state.categories = list;
+        });
+        fillCatSelect();
+        toast(`Got it ✓ "${fields.merchant}" → ${fields.category}` + (others.length ? ` (${others.length + 1} updated)` : ''));
+        return;
+      }
+    }
     toast('Updated ✓');
   } else {
     const tx = Object.assign({ id:newId(), currency:cur(), source: smsRaw ? 'sms' : 'manual', raw: smsRaw, created:new Date().toISOString() }, fields);
@@ -1364,11 +1393,49 @@ function exportCsv(){
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'budget-' + isoDate(new Date()) + '.csv'; a.click();
 }
 
+/* ================= Share setup (no transactions) ================= */
+function openShare(){ document.getElementById('shareNote').textContent = ''; document.getElementById('shareSheet').classList.add('on'); document.getElementById('shareBg').classList.add('on'); }
+function closeShare(){ document.getElementById('shareSheet').classList.remove('on'); document.getElementById('shareBg').classList.remove('on'); }
+const b64e = o => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64d = t => JSON.parse(decodeURIComponent(escape(atob(t.replace(/-/g, '+').replace(/_/g, '/')))));
+function setupLink(){
+  // App setup only: categories + keywords. No budgets, salary day, accounts or beneficiary names.
+  const cats = effectiveCategories(state.categories)
+    .filter(c => !(c.parent && fxOf(c.parent)))                                    // drop Send Home people
+    .map(c => ({ name:c.name, icon:c.icon, keywords:c.keywords || '', parent:c.parent || '', kind:c.kind || '', fx:c.fx || '' }));
+  const setup = { v:1, categories: cats, currency: cur() };
+  return location.origin + location.pathname + '#setup=' + b64e(setup);
+}
+async function shareSetup(){
+  const url = setupLink();
+  try{
+    if (navigator.share){ await navigator.share({ title:'Budget app', text:'Budget tracker — open in Safari, then Share → Add to Home Screen:', url }); closeShare(); return; }
+  }catch(e){ if (e && e.name === 'AbortError') return; }
+  try{ await navigator.clipboard.writeText(url); document.getElementById('shareNote').textContent = 'Link copied ✓ — paste it into WhatsApp / Messages.'; }
+  catch(e){ document.getElementById('shareNote').textContent = url; }
+}
+// Opening a shared link: offer to import the setup. Transactions are never touched.
+function importSetupFromLink(){
+  const m = /[#&]setup=([A-Za-z0-9_-]+)/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname);
+  let setup; try{ setup = b64d(m[1]); }catch(e){ toast('That setup link looks broken.'); return; }
+  if (!setup || !Array.isArray(setup.categories)) return;
+  const hasData = state.txs.length > 0;
+  if (!confirm(`Use the shared app setup?\n${setup.categories.length} categories with their keywords.` + (hasData ? '\nYour existing transactions stay as they are.' : ''))) return;
+  state.categories = setup.categories.filter(c => !(c.parent && setup.categories.some(p => p.name === c.parent && p.fx)));
+  settings.currency = setup.currency || settings.currency;
+  settings.subsV1 = settings.seedV2 = true;                                       // the shared list is already complete
+  LS.set('bt_settings', settings); saveLocal(); fillCatSelect(); render();
+  toast('Setup imported ✓');
+}
+
 /* ================= Boot ================= */
 document.getElementById('siteList').innerHTML = SITE_NAMES.map(n => `<option value="${n}">`).join('');
 migrateFromSheet();
 refresh();
 seedShoppingSubs(); seedV2(); render();
+importSetupFromLink();
 fillCatSelect();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>

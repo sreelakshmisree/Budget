@@ -6,7 +6,7 @@ var CATEGORIES = ['Food & Drink', 'Groceries', 'Transport', 'Bills & Utilities',
 // Order matters: first match wins. Edit freely to suit where you spend.
 var CATEGORY_RULES = [
   ['Food & Drink', /careem food|noon food|talabat|keeta|deliveroo|zomato|caribou|coffee|cafe|café|starbucks|costa|tim hortons|restaurant|kfc|mcdonald|burger|pizza|shawarma|bakery|kitchen|grill/i],
-  ['Groceries', /carrefour|lulu|spinneys|waitrose|union coop|choithram|grocery|supermarket|hypermarket|kibsons|instashop|al maya|viva|nesto|west zone/i],
+  ['Groceries', /souq al madina|madina hyper|al madina|spmkt|supmkt|sprmkt|super\s?mkt|mini\s?mart|baqala|bakala|grocer|al adil|grandiose|choithrams|carrefour|lulu|spinneys|waitrose|union coop|choithram|grocery|supermarket|hypermarket|kibsons|instashop|al maya|viva|nesto|west zone/i],
   ['Transport', /careem|uber|\brta\b|\bnol\b|salik|enoc|adnoc|eppco|emarat|petrol|fuel|parking|taxi|metro|hala/i],
   ['Bills & Utilities', /dewa|sewa|addc|fewa|etisalat|\be&|\bdu\b|virgin mobile|internet|empower|cooling|insurance/i],
   ['Entertainment', /netflix|spotify|osn|shahid|\bvox\b|reel cinema|novo|apple\.com|itunes|playstation|steam|youtube|anghami/i],
