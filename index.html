@@ -131,7 +131,9 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
       <div class="stat"><div class="small muted">Income</div><div class="v" id="income">–</div></div>
       <div class="stat"><div class="small muted">Transactions</div><div class="v" id="count">–</div></div>
     </div>
+    <div class="small" id="savedLine" style="margin-top:12px;color:var(--ok);font-weight:600;display:none"></div>
   </div>
+  <div id="acctHomeWrap"><h2>Accounts</h2><div class="card" id="acctHome"></div></div>
   <h2>Categories <span style="text-transform:none;font-weight:400;letter-spacing:0">· tap one for details</span></h2>
   <div class="card" id="cats"></div>
   <h2>Recent</h2>
@@ -147,6 +149,7 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
   <div class="card">
     <div class="row between"><span class="muted" id="cvSpentLabel">Spent</span><span id="cvPill" class="pill"></span></div>
     <div class="big" id="cvSpent">–</div>
+    <div class="small muted" id="cvFx"></div>
     <div class="bar" id="cvBar"><i></i></div>
     <div class="small muted" id="cvText" style="margin-top:6px"></div>
     <div class="stats">
@@ -154,7 +157,8 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
       <div class="stat"><div class="small muted">Transactions</div><div class="v" id="cvCount">–</div></div>
     </div>
   </div>
-  <div id="cvSubsWrap"><h2>Sub-categories</h2><div class="card" id="cvSubs"></div></div>
+  <div id="cvSubsWrap"><h2 id="cvSubsTitle">Sub-categories</h2><div class="card" id="cvSubs"></div></div>
+  <button class="btn ghost" id="cvAddSub" onclick="openCat(-1, catView)">+ Add sub-category</button>
   <h2>By note</h2>
   <div class="card" id="cvNotes"></div>
   <h2>Transactions</h2>
@@ -184,6 +188,12 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
     <label for="sCur">Currency</label>
     <select id="sCur" onchange="saveCurrency()"><option>AED</option><option>USD</option><option>EUR</option><option>GBP</option><option>SAR</option><option>INR</option></select>
   </div>
+  <h2>Accounts</h2>
+  <div class="card">
+    <p class="small muted" style="margin:0 0 4px">Your bank accounts. Transfers between them are not counted as spending. Add the card/account last 4 digits so pasted SMS and statements go to the right account.</p>
+    <div id="acctList"></div>
+    <button class="btn ghost" onclick="openAcct(-1)">+ Add account</button>
+  </div>
   <h2>Salary</h2>
   <div class="card">
     <p class="small muted" style="margin:0">Your budget cycle starts on the day your salary is recorded (any income with “salary” in it, or ticked “This is my salary”). Until it arrives, the previous cycle continues.</p>
@@ -200,7 +210,7 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
   <div class="card">
     <button class="btn ghost" style="margin-top:0" onclick="exportCsv()">Export CSV</button>
   </div>
-  <p class="small muted" style="text-align:center;margin-top:20px">Budget Tracker PWA · v8</p>
+  <p class="small muted" style="text-align:center;margin-top:20px">Budget Tracker PWA · v11</p>
 </section>
 
 <button class="fab" onclick="openAdd()" aria-label="Add transaction">+</button>
@@ -230,6 +240,8 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
       <button class="btn" onclick="readStatement()">Read statement</button>
     </div>
     <div id="stmtPreview" style="display:none">
+      <label for="stmtAcct">These rows are from</label>
+      <select id="stmtAcct" onchange="stmtAcct=this.value;renderStmt()"></select>
       <div class="row between" style="margin-top:12px"><b id="stmtSummary"></b><button class="btn ghost" style="width:auto;margin:0;padding:6px 12px;font-size:14px" onclick="stmtBack()">Back</button></div>
       <div id="stmtList"></div>
       <button class="btn" id="stmtImportBtn" onclick="importStatement()">Add</button>
@@ -243,19 +255,32 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
   </div>
   <div id="manualBox">
     <div class="seg" id="typeSeg" style="margin-top:14px">
-      <button class="on" onclick="setType('expense')">Expense</button>
-      <button onclick="setType('income')">Income</button>
+      <button class="on" data-t="expense" onclick="setType('expense')">Expense</button>
+      <button data-t="income" onclick="setType('income')">Income</button>
+      <button data-t="transfer" onclick="setType('transfer')">Transfer</button>
     </div>
-    <label for="fAmount">Amount</label>
-    <input id="fAmount" type="number" inputmode="decimal" step="0.01" placeholder="0.00">
+    <div id="trBox" style="display:none">
+      <label for="fFrom">From account</label>
+      <select id="fFrom" onchange="trTotal()"></select>
+      <label>To account &amp; amount</label>
+      <div id="trRows"></div>
+      <button class="btn ghost" id="trAddBtn" style="margin-top:8px;padding:10px" onclick="trAddRow()">+ Split to another account</button>
+      <div class="small muted" id="trTotalTxt" style="margin-top:8px"></div>
+    </div>
+    <div id="amtWrap"><label for="fAmount">Amount</label>
+    <input id="fAmount" type="number" inputmode="decimal" step="0.01" placeholder="0.00" oninput="updateFx()"></div>
     <div class="grid2">
-      <div><label for="fCat">Category</label><select id="fCat"></select></div>
+      <div id="catWrap"><label for="fCat">Category</label><select id="fCat" onchange="catTouched=true;updateFx()"></select></div>
+      <div id="acctWrap"><label for="fAcct">Account</label><select id="fAcct" onchange="acctTouched=true"></select></div>
       <div><label for="fDate">Date</label><input id="fDate" type="date"></div>
     </div>
-    <label for="fMerchant">Merchant / payee</label>
-    <input id="fMerchant" placeholder="e.g. Caribou Coffee">
+    <div id="fxWrap" style="display:none"><label for="fFx" id="fFxLabel">Amount received</label>
+      <input id="fFx" type="number" inputmode="decimal" step="0.01" placeholder="optional" oninput="updateFx()">
+      <div class="small muted" id="fxRate" style="margin-top:4px"></div></div>
+    <div id="merchWrap"><label for="fMerchant">Merchant / description</label>
+    <input id="fMerchant" placeholder="e.g. Caribou Coffee, EIB Kunooz…" oninput="autoFill()"></div>
     <label for="fNote">Note (optional)</label>
-    <input id="fNote" list="siteList" placeholder="e.g. Amazon, Noon, Namshi…">
+    <input id="fNote" list="siteList" placeholder="e.g. Amazon, Noon, Namshi…" oninput="autoFill()">
     <datalist id="siteList"></datalist>
     <label id="salaryRow" style="display:none;align-items:center;gap:10px;color:var(--text);font-size:15px;margin-top:14px">
       <input type="checkbox" id="fSalary" style="width:22px;height:22px;flex:none;accent-color:var(--brand)"> This is my salary (starts a new budget cycle)</label>
@@ -274,11 +299,43 @@ code{background:var(--track);padding:2px 6px;border-radius:6px;font-size:13px;wo
   <div class="emojis" id="cEmojis"></div>
   <input id="cIcon" maxlength="8" placeholder="Or type any emoji" style="margin-top:8px">
   <div id="cParentBox"><label for="cParent">Put it under</label>
-  <select id="cParent"></select></div>
+  <select id="cParent" onchange="document.getElementById('cExtra').style.display = this.value ? 'none' : ''"></select></div>
+  <div id="cExtra">
+    <label style="display:flex;align-items:center;gap:10px;color:var(--text);font-size:15px;margin-top:14px">
+      <input type="checkbox" id="cSaving" style="width:22px;height:22px;flex:none;accent-color:var(--brand)"> Counts as savings (not spending)</label>
+    <label for="cFx">Money is received in another currency (optional, e.g. INR)</label>
+    <input id="cFx" maxlength="3" placeholder="e.g. INR" autocapitalize="characters" style="text-transform:uppercase">
+  </div>
   <label for="cKw">Auto-match keywords (comma separated)</label>
   <input id="cKw" placeholder="e.g. anthropic, netflix, spotify" autocapitalize="off" autocorrect="off">
   <button class="btn" onclick="saveCat()">Save category</button>
   <button class="btn danger" id="cDel" onclick="deleteCat()">Delete category</button>
+</div>
+
+<div class="sheet-bg" id="acctBg" onclick="closeAcct()"></div>
+<div class="sheet" id="acctSheet">
+  <div class="grab"></div>
+  <div class="row between"><b id="acctTitle" style="font-size:18px">Account</b><button class="btn ghost" style="width:auto;margin:0;padding:8px 14px" onclick="closeAcct()">Close</button></div>
+  <label for="aName">Name</label>
+  <input id="aName" maxlength="30" placeholder="e.g. EIB Kunooz">
+  <label>Type</label>
+  <div class="seg" id="aKindSeg">
+    <button data-k="current" onclick="setAcctKind('current')">🏦 Current / spending</button>
+    <button data-k="savings" onclick="setAcctKind('savings')">🐖 Savings</button>
+  </div>
+  <label for="aDigits">Card / account last 4 digits (optional, comma separated)</label>
+  <input id="aDigits" inputmode="numeric" placeholder="e.g. 2705, 1234" autocomplete="off">
+  <label for="aWords">Auto-match words in the description (comma separated)</label>
+  <input id="aWords" placeholder="e.g. kunooz, eib current" autocapitalize="off" autocorrect="off">
+  <div class="grid2">
+    <div><label for="aBal">Starting balance</label>
+    <input id="aBal" type="number" inputmode="decimal" step="0.01" placeholder="optional"></div>
+    <div><label for="aSince">on date</label>
+    <input id="aSince" type="date"></div>
+  </div>
+  <p class="small muted" style="margin:6px 0 0">Only transactions from this date on change the balance — so you can start tracking an account from any day (e.g. the 1st of this month).</p>
+  <button class="btn" onclick="saveAcct()">Save account</button>
+  <button class="btn danger" id="aDel" onclick="deleteAcct()">Delete account</button>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -291,7 +348,7 @@ const LS = {
   set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
 };
 let settings = LS.get('bt_settings', { url:'', token:'', currency:'AED' });
-let state = { txs:[], budgets:{ Overall: 0 }, categories:null };
+let state = { txs:[], budgets:{ Overall: 0 }, categories:null, accounts:null };
 let viewMonth = isoDate(new Date()).slice(0,7);
 let period = { mode: settings.periodMode || 'cycle', from:'', to:'', cs:'' };   // cs = start of the salary cycle being viewed
 
@@ -378,6 +435,36 @@ let editing = null, txType = 'expense', smsRaw = '';
 
 const cur = () => settings.currency || 'AED';
 const money = n => fmtMoney(n, cur());
+/* ----- Accounts ----- */
+function getAccounts(){ return state.accounts && state.accounts.length ? state.accounts : [{ id:'main', name:'Main bank', kind:'current', digits:'', opening:0 }]; }
+function acctIcon(a){ return a && a.kind === 'savings' ? '🐖' : '🏦'; }
+function accountOf(t){ const ids = getAccounts().map(a => a.id); return ids.includes(t.account) ? t.account : ids[0]; }
+function acctById(id){ return getAccounts().find(a => a.id === id) || getAccounts()[0]; }
+function acctName(id){ const a = getAccounts().find(x => x.id === id); return a ? a.name : (id ? 'Deleted account' : getAccounts()[0].name); }
+function multiAcct(){ return getAccounts().length > 1; }
+/** Account whose last-4 digits or auto-match words appear in the text ('' if none). Most matches wins. */
+function acctFor(text){
+  const t = String(text || '');
+  let best = '', bestScore = 0;
+  getAccounts().forEach(a => {
+    let score = String(a.digits || '').split(',').map(d => d.trim()).filter(d => /^\d{3,6}$/.test(d))
+      .filter(d => new RegExp('(^|[^0-9])' + d + '([^0-9]|$)').test(t)).length * 10;           // card digits are a strong match
+    score += String(a.words || '').split(',').map(w => w.trim()).filter(Boolean).filter(w => keywordHit_(w, t)).reduce((n, w) => n + w.length, 0);
+    if (score > bestScore){ best = a.id; bestScore = score; }
+  });
+  return best;
+}
+function acctEffect(t, id){
+  const ac = getAccounts().find(x => x.id === id);
+  if (ac && ac.since && t.date < ac.since) return 0;      // before you started tracking this account
+  const a = Number(t.amount) || 0;
+  if (t.type === 'transfer') return (t.toAccount === id ? a : 0) - (accountOf(t) === id ? a : 0);
+  if (accountOf(t) !== id) return 0;
+  return t.type === 'income' ? a : -a;
+}
+function acctBalance(id){ const ac = acctById(id); return (Number(ac.opening) || 0) + state.txs.reduce((s, t) => s + acctEffect(t, id), 0); }
+function acctOptions(sel){ return getAccounts().map(a => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${acctIcon(a)} ${esc(a.name)}</option>`).join(''); }
+
 function iconFor(c){ if (c === 'Income') return '💰'; const f = effectiveCategories(state.categories).find(x => x.name === c); return f ? f.icon : '•'; }
 
 function saveLocal(){ LS.set('bt_local', state); }
@@ -398,7 +485,7 @@ function migrateFromSheet(){
 }
 
 function refresh(){
-  state = Object.assign({ txs:[], budgets:{ Overall:0 }, categories:null }, LS.get('bt_local', {}));
+  state = Object.assign({ txs:[], budgets:{ Overall:0 }, categories:null, accounts:null }, LS.get('bt_local', {}));
   render();
 }
 
@@ -428,13 +515,33 @@ function seedShoppingSubs(){
   if (list && list.length){
     const si = list.findIndex(c => c.name === 'Shopping');
     if (si >= 0){
-      const add = DEFAULT_SUBS.filter(d => !list.some(c => c.name.toLowerCase() === d.name.toLowerCase())).map(d => Object.assign({}, d));
+      const add = DEFAULT_SUBS.filter(d => d.parent === 'Shopping' && !list.some(c => c.name.toLowerCase() === d.name.toLowerCase())).map(d => Object.assign({}, d));
       list.splice(si + 1, 0, ...add);
       saveLocal();
     }
   }
   settings.subsV1 = true; LS.set('bt_settings', settings);
 }
+// One-time: add Send Home + Savings (and their sub-categories) to a category list you saved earlier.
+function seedV2(){
+  if (settings.seedV2) return;
+  const list = state.categories;
+  if (list && list.length){
+    const defs = defaultCategories();
+    ['Send Home', 'Savings'].forEach(main => {
+      if (!list.some(c => c.name.toLowerCase() === main.toLowerCase())){
+        const oi = list.findIndex(c => c.name === 'Other');
+        list.splice(oi >= 0 ? oi : list.length, 0, Object.assign({}, defs.find(d => d.name === main)));
+      }
+      DEFAULT_SUBS.filter(d => d.parent === main && !list.some(c => c.name.toLowerCase() === d.name.toLowerCase()))
+        .forEach(d => { const oi = list.findIndex(c => c.name === 'Other'); list.splice(oi >= 0 ? oi : list.length, 0, Object.assign({}, d)); });
+    });
+    saveLocal();
+  }
+  settings.seedV2 = true; LS.set('bt_settings', settings);
+}
+function fxOf(cat){ return catSetting(cat, 'fx', state.categories); }
+function isSaving(cat){ return isSavingCat(cat, state.categories); }
 function monthName(m){ const [y,mo] = m.split('-').map(Number); return new Date(y, mo-1, 1).toLocaleDateString('en-GB',{month:'long',year:'numeric'}); }
 function levelClass(p){ return p >= 100 ? 'bad' : p >= 80 ? 'warn' : ''; }
 function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -442,7 +549,7 @@ function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','
 function render(){
   const custom = period.mode === 'custom';
   const monthTx = state.txs.filter(x => inPeriod(x.date));
-  const s = summarize(monthTx.map(x => Object.assign({}, x, { date: '0000-00' })), state.budgets, '0000-00'); // totals for the chosen period
+  const s = summarize(monthTx.map(x => Object.assign({}, x, { date: '0000-00' })), state.budgets, '0000-00', state.categories); // totals for the chosen period
   document.getElementById('monthLabel').textContent = periodLabel();
   document.querySelectorAll('#periodSeg button').forEach(b => b.classList.toggle('on', b.dataset.p === period.mode));
   document.getElementById('customBox').style.display = custom ? '' : 'none';
@@ -498,11 +605,11 @@ function render(){
     return r;
   }).filter(r => r.spent || r.limit || r.subs.length).sort((a,b) => b.spent - a.spent);
   const catLine = (r, sub) => {
+    const target = r.c.replace(/ \(general\)$/, ''), sav = isSaving(target);
     const p = r.limit ? Math.round(r.spent / r.limit * 100) : 0;
-    const target = r.c.replace(/ \(general\)$/, '');
     return `<div class="cat${sub ? ' sub' : ''}" style="cursor:pointer" onclick="event.stopPropagation();openCatView(${esc(JSON.stringify(target))})"><div class="row between"><span>${esc(iconFor(r.c))} ${esc(r.c)}</span>
-      <span>${money(r.spent)}${r.limit ? ` <span class="muted small">/ ${money(r.limit)}</span>` : ''} <span class="muted">›</span></span></div>
-      ${r.limit ? `<div class="bar ${levelClass(p)}"><i style="width:${Math.min(p,100)}%"></i></div>` : ''}</div>`;
+      <span${sav ? ' style="color:var(--ok)"' : ''}>${money(r.spent)}${r.limit ? ` <span class="muted small">/ ${money(r.limit)}</span>` : ''} <span class="muted">›</span></span></div>
+      ${r.limit ? `<div class="bar ${sav ? '' : levelClass(p)}"><i style="width:${Math.min(p,100)}%"></i></div>` : ''}</div>`;
   };
   document.getElementById('cats').innerHTML = rows.length ? rows.map(r => {
     let h = catLine(r, false);
@@ -512,11 +619,36 @@ function render(){
       h += r.subs.map(x => catLine(x, true)).join('') + '</div>';
     }
     const fam = [r.c].concat(r.subs.map(x => x.c)), bySite = {};
-    monthTx.forEach(t => { if (t.type !== 'income' && fam.includes(t.category)){ const st = SITE_NAMES.find(n => (t.note || '').toLowerCase().includes(n.toLowerCase())); if (st) bySite[st] = (bySite[st] || 0) + Number(t.amount); } });
+    monthTx.forEach(t => { if (t.type === 'expense' && fam.includes(t.category)){ const st = SITE_NAMES.find(n => (t.note || '').toLowerCase().includes(n.toLowerCase())); if (st) bySite[st] = (bySite[st] || 0) + Number(t.amount); } });
     const sites = Object.keys(bySite).sort((a,b) => bySite[b] - bySite[a]);
     if (sites.length) h = h.replace(/<\/div>$/, '') + `<div class="small muted" style="padding:2px 0 6px 26px">By site: ${sites.map(n => `${esc(n)} ${money(bySite[n])}`).join(' · ')}</div></div>`;
     return h;
   }).join('') : `<div class="empty">No spending in ${custom ? 'this period' : cyc ? 'this cycle' : 'this month'}.</div>`;
+
+  // savings: savings categories + money moved into savings accounts
+  const toSav = monthTx.filter(t => t.type === 'transfer' && acctById(t.toAccount).kind === 'savings' && acctById(accountOf(t)).kind !== 'savings').reduce((a, t) => a + Number(t.amount), 0)
+              - monthTx.filter(t => t.type === 'transfer' && acctById(accountOf(t)).kind === 'savings' && acctById(t.toAccount).kind !== 'savings').reduce((a, t) => a + Number(t.amount), 0);
+  const savBits = [];
+  catsList().filter(c => isSaving(c) && s.byCat[c]).forEach(c => savBits.push(`${c} ${money(s.byCat[c])}`));
+  if (toSav) savBits.push(`to savings accounts ${money(toSav)}`);
+  const savTot = s.saved + toSav, sl = document.getElementById('savedLine');
+  sl.style.display = savTot ? '' : 'none';
+  sl.innerHTML = `🐖 Saved ${custom ? 'in this period' : cyc ? 'this cycle' : 'this month'}: ${money(savTot)}<div class="muted" style="font-weight:400">${esc(savBits.join(' · '))}</div>`;
+
+  // accounts
+  document.getElementById('acctHomeWrap').style.display = multiAcct() ? '' : 'none';
+  if (multiAcct()){
+    const saved = monthTx.filter(t => t.type === 'transfer' && acctById(t.toAccount).kind === 'savings' && acctById(accountOf(t)).kind !== 'savings').reduce((a, t) => a + Number(t.amount), 0)
+                - monthTx.filter(t => t.type === 'transfer' && acctById(accountOf(t)).kind === 'savings' && acctById(t.toAccount).kind !== 'savings').reduce((a, t) => a + Number(t.amount), 0);
+    const per = custom ? 'this period' : cyc ? 'this cycle' : 'this month';
+    document.getElementById('acctHome').innerHTML = getAccounts().map(a => {
+      const bal = acctBalance(a.id), net = monthTx.reduce((s2, t) => s2 + acctEffect(t, a.id), 0);
+      return `<div class="cat" style="cursor:pointer" onclick='showAcctActivity(${esc(JSON.stringify(a.name))})'><div class="row between">
+        <span>${acctIcon(a)} ${esc(a.name)}${a.kind === 'savings' ? ' <span class="pill">Savings</span>' : ''}</span>
+        <span><b style="${bal < 0 ? 'color:var(--bad)' : ''}">${bal < 0 ? '−' : ''}${money(Math.abs(bal))}</b> <span class="muted">›</span></span></div>
+        <div class="small muted">${net ? (net > 0 ? '+' : '−') + money(Math.abs(net)) + ' ' + per : 'No change ' + per}</div></div>`;
+    }).join('') + (saved ? `<div class="small" style="padding:10px 0 2px;color:var(--ok);font-weight:600">🐖 Moved to savings ${per}: ${money(saved)}</div>` : '');
+  }
 
   // recent
   const recent = sortTx(monthTx).slice(0, custom ? 10 : 6);
@@ -528,18 +660,23 @@ function render(){
 function sortTx(list){ return list.slice().sort((a,b) => (b.date + (b.created||b.id)).localeCompare(a.date + (a.created||a.id))); }
 
 function txRow(x){
+  if (x.type === 'transfer') return `<div class="tx" onclick="openEdit('${x.id}')">
+    <div class="ic">🔁</div>
+    <div class="mid"><div class="nm">${esc(acctName(accountOf(x)))} → ${esc(acctName(x.toAccount))}${x.note ? ` <span class="pill" style="font-weight:500">${esc(x.note)}</span>` : ''}</div>
+      <div class="small muted">Transfer · ${new Date(x.date+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'})}</div></div>
+    <div class="amt muted">${money(x.amount)}</div></div>`;
   const inc = x.type === 'income';
   return `<div class="tx" onclick="openEdit('${x.id}')">
     <div class="ic">${esc(iconFor(inc ? 'Income' : x.category))}</div>
-    <div class="mid"><div class="nm">${esc(x.merchant || x.category)}${x.note ? ` <span class="pill" style="font-weight:500">${esc(x.note)}</span>` : ''}</div>
-      <div class="small muted">${esc(inc ? 'Income' : catLabel(x.category))} · ${new Date(x.date+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'})}${x.source === 'sms' ? ' · SMS' : x.source === 'applepay' ? ' · Apple Pay' : x.source === 'statement' ? ' · Statement' : ''}${x.pending ? ' · ⏳' : ''}</div></div>
-    <div class="amt ${inc ? 'in' : ''}">${inc ? '+' : ''}${fmtMoney(x.amount, x.currency && x.currency !== cur() ? x.currency : cur())}</div></div>`;
+    <div class="mid"><div class="nm">${esc(x.merchant || x.category)}${x.fxAmount ? ` <span class="pill" style="font-weight:500">${esc(fmtMoney(x.fxAmount, x.fxCurrency))}</span>` : ''}${x.note ? ` <span class="pill" style="font-weight:500">${esc(x.note)}</span>` : ''}</div>
+      <div class="small muted">${esc(inc ? 'Income' : catLabel(x.category))} · ${new Date(x.date+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'})}${x.source === 'sms' ? ' · SMS' : x.source === 'applepay' ? ' · Apple Pay' : x.source === 'statement' ? ' · Statement' : ''}${multiAcct() ? ' · ' + esc(acctName(accountOf(x))) : ''}${x.pending ? ' · ⏳' : ''}</div></div>
+    <div class="amt ${inc || isSaving(x.category) ? 'in' : ''}">${inc ? '+' : ''}${fmtMoney(x.amount, x.currency && x.currency !== cur() ? x.currency : cur())}</div></div>`;
 }
 
 function renderActivity(){
   const q = (document.getElementById('search').value || '').toLowerCase();
   const list = sortTx(state.txs.filter(x => inPeriod(x.date) &&
-    (!q || [x.merchant, x.note, x.category].join(' ').toLowerCase().includes(q))));
+    (!q || [x.merchant, x.note, x.category, acctName(accountOf(x)), x.type === 'transfer' ? 'transfer ' + acctName(x.toAccount) : ''].join(' ').toLowerCase().includes(q))));
   if (!list.length){ document.getElementById('activity').innerHTML = `<div class="card empty">No transactions in ${periodLabel()}.</div>`; return; }
   let html = '', day = '';
   list.forEach(x => {
@@ -558,11 +695,14 @@ function renderBudgetForm(){
   if (el.contains(document.activeElement)) return; // don't wipe while typing
   const b = state.budgets || {};
   el.innerHTML = ['Overall'].concat(catsList()).map((c, i) =>
-    `<label for="b_${i}"${parentOf(c, state.categories) ? ' style="padding-left:18px"' : ''}>${c === 'Overall' ? '<b>Total monthly budget</b>' : (parentOf(c, state.categories) ? '↳ ' : '') + esc(iconFor(c)) + ' ' + esc(parentOf(c, state.categories) ? c : c + (orderedCats().some(x => parentOf(x.name, state.categories) === c) ? ' (all, including sub-categories)' : ''))}</label>
+    `<label for="b_${i}"${parentOf(c, state.categories) ? ' style="padding-left:18px"' : ''}>${c === 'Overall' ? '<b>Total monthly budget</b>' : (parentOf(c, state.categories) ? '↳ ' : '') + esc(iconFor(c)) + ' ' + esc(parentOf(c, state.categories) ? c : c + (orderedCats().some(x => parentOf(x.name, state.categories) === c) ? ' (all, including sub-categories)' : '')) + (c !== 'Overall' && isSaving(c) ? ' — savings target' : '')}</label>
      <input id="b_${i}" data-cat="${esc(c)}" type="number" inputmode="decimal" placeholder="No limit" value="${b[c] ? b[c] : ''}">`).join('');
 }
 
 function renderSettings(){
+  document.getElementById('acctList').innerHTML = getAccounts().map((a, i) => `
+    <div class="catrow" onclick="openAcct(${i})"><div class="ic">${acctIcon(a)}</div>
+      <div class="mid"><b>${esc(a.name)}</b><div class="small muted kw">${a.kind === 'savings' ? 'Savings' : 'Current / spending'}${a.digits ? ' · ' + esc(a.digits) : ''}${a.words ? ' · “' + esc(a.words) + '”' : ''} · Balance ${money(acctBalance(a.id))}${a.since ? ' (since ' + fmtDay(a.since) + ')' : ''}</div></div><span class="muted">›</span></div>`).join('');
   document.getElementById('sCur').value = settings.currency || 'AED';
   const sd = document.getElementById('sSalDay');
   if (!sd.options.length) sd.innerHTML = Array.from({length:28}, (_, i) => `<option value="${i+1}">${i+1}</option>`).join('');
@@ -583,11 +723,19 @@ function renderCatView(){
   const c = catView, custom = period.mode === 'custom', cyc = period.mode === 'cycle' ? curCycle() : null;
   const subs = catsList().filter(x => parentOf(x, state.categories) === c);
   const fam = [c].concat(subs);
-  const list = sortTx(state.txs.filter(t => t.type !== 'income' && fam.includes(t.category) && inPeriod(t.date)));
+  const list = sortTx(state.txs.filter(t => t.type === 'expense' && fam.includes(t.category) && inPeriod(t.date)));
   const spent = list.reduce((t, x) => t + Number(x.amount), 0);
   const parent = parentOf(c, state.categories);
   document.getElementById('cvTitle').textContent = `${iconFor(c)} ${c}`;
-  document.getElementById('cvSpentLabel').textContent = (parent ? parent + ' › ' : '') + (custom ? 'Spent in this period' : cyc ? 'Spent this cycle' : 'Spent this month');
+  const sav = isSaving(c), fx = fxOf(c), verb = sav ? 'Saved' : 'Spent';
+  document.getElementById('cvSpentLabel').textContent = (parent ? parent + ' › ' : '') + (custom ? verb + ' in this period' : cyc ? verb + ' this cycle' : verb + ' this month');
+  const fxTot = list.reduce((t, x) => t + (x.fxCurrency === fx ? Number(x.fxAmount) || 0 : 0), 0);
+  const fxBase = list.reduce((t, x) => t + (x.fxCurrency === fx && x.fxAmount ? Number(x.amount) : 0), 0);
+  document.getElementById('cvFx').textContent = fx ? (fxTot ? `Received ${fmtMoney(fxTot, fx)} · avg rate ${(fxTot / fxBase).toFixed(2)}` : `Add the ${fx} amount on each transfer to see totals in ${fx}`) : '';
+  const isMain = !parent;
+  document.getElementById('cvAddSub').style.display = isMain && c !== 'Other' ? '' : 'none';
+  document.getElementById('cvAddSub').textContent = fx ? '+ Add person (beneficiary)' : '+ Add sub-category';
+  document.getElementById('cvSubsTitle').textContent = fx ? 'By person' : 'Sub-categories';
   document.getElementById('cvSpent').textContent = money(spent);
   document.getElementById('cvCount').textContent = list.length;
 
@@ -596,30 +744,33 @@ function renderCatView(){
   const bar = document.getElementById('cvBar'), pill = document.getElementById('cvPill'), left = document.getElementById('cvLeft');
   if (limit){
     const p = Math.round(spent / limit * 100), l = limit - spent;
-    bar.style.display = ''; bar.className = 'bar ' + levelClass(p); bar.firstElementChild.style.width = Math.min(p,100) + '%';
-    pill.className = 'pill ' + levelClass(p); pill.textContent = p + '% of budget';
-    document.getElementById('cvText').textContent = `Budget ${money(limit)}` + (subs.length ? ' (including sub-categories)' : '');
-    document.getElementById('cvLeftLabel').textContent = l >= 0 ? 'Left in budget' : 'Over budget';
-    left.textContent = money(Math.abs(l)); left.style.color = l < 0 ? 'var(--bad)' : '';
+    bar.style.display = ''; bar.className = 'bar ' + (sav ? '' : levelClass(p)); bar.firstElementChild.style.width = Math.min(p,100) + '%';
+    pill.className = 'pill ' + (sav ? '' : levelClass(p)); pill.textContent = p + (sav ? '% of target' : '% of budget');
+    document.getElementById('cvText').textContent = (sav ? `Target ${money(limit)}` : `Budget ${money(limit)}`) + (subs.length ? ' (including sub-categories)' : '');
+    document.getElementById('cvLeftLabel').textContent = sav ? (l > 0 ? 'To reach target' : 'Target reached 🎉') : l >= 0 ? 'Left in budget' : 'Over budget';
+    left.textContent = money(Math.abs(l)); left.style.color = !sav && l < 0 ? 'var(--bad)' : '';
   } else {
     bar.style.display = 'none'; pill.className = 'pill'; left.style.color = '';
-    pill.textContent = custom ? 'Custom period' : 'No budget';
-    document.getElementById('cvText').innerHTML = custom ? 'Budgets apply to Salary cycle and Month views' : `<a href="#" onclick="go('budgets');return false">Set a budget for ${esc(c)} →</a>`;
-    document.getElementById('cvLeftLabel').textContent = 'Left in budget'; left.textContent = '—';
+    pill.textContent = custom ? 'Custom period' : sav ? 'No target' : 'No budget';
+    document.getElementById('cvText').innerHTML = custom ? 'Budgets apply to Salary cycle and Month views' : `<a href="#" onclick="go('budgets');return false">Set a ${sav ? 'savings target' : 'budget'} for ${esc(c)} →</a>`;
+    document.getElementById('cvLeftLabel').textContent = sav ? 'To reach target' : 'Left in budget'; left.textContent = '—';
   }
 
   // sub-categories
   document.getElementById('cvSubsWrap').style.display = subs.length ? '' : 'none';
   if (subs.length){
     const rows = [c].concat(subs).map(x => {
-      const sp = list.filter(t => t.category === x).reduce((t, y) => t + Number(y.amount), 0);
-      return { x, sp, lim: x === c || custom ? 0 : Number(state.budgets[x]) || 0 };
-    }).filter(r => r.sp || r.lim).sort((a,b) => b.sp - a.sp);
+      const own = list.filter(t => t.category === x);
+      const sp = own.reduce((t, y) => t + Number(y.amount), 0);
+      const fa = fx ? own.reduce((t, y) => t + (y.fxCurrency === fx ? Number(y.fxAmount) || 0 : 0), 0) : 0;
+      return { x, sp, fa, n: own.length, lim: x === c || custom ? 0 : Number(state.budgets[x]) || 0 };
+    }).filter(r => r.sp || r.lim || (fx && r.x !== c)).sort((a,b) => b.sp - a.sp);
     document.getElementById('cvSubs').innerHTML = rows.length ? rows.map(r => {
       const p = r.lim ? Math.round(r.sp / r.lim * 100) : 0;
       return `<div class="cat" style="cursor:pointer" ${r.x === c ? '' : `onclick='openCatView(${esc(JSON.stringify(r.x))})'`}><div class="row between">
         <span>${esc(iconFor(r.x))} ${esc(r.x === c ? c + ' (general)' : r.x)}</span>
         <span>${money(r.sp)}${r.lim ? ` <span class="muted small">/ ${money(r.lim)}</span>` : ''}${r.x === c ? '' : ' <span class="muted">›</span>'}</span></div>
+        ${fx && r.fa ? `<div class="small muted">${esc(fmtMoney(r.fa, fx))} received · ${r.n} transfer${r.n > 1 ? 's' : ''}</div>` : ''}
         ${r.lim ? `<div class="bar ${levelClass(p)}"><i style="width:${Math.min(p,100)}%"></i></div>` : ''}</div>`;
     }).join('') : '<div class="empty">No spending yet.</div>';
   }
@@ -666,11 +817,67 @@ function fillCatSelect(){
 }
 function setType(t){
   txType = t;
+  const tr = t === 'transfer';
   document.getElementById('salaryRow').style.display = t === 'income' ? 'flex' : 'none';
-  document.querySelectorAll('#typeSeg button').forEach((b,i) => b.classList.toggle('on', (i === 0) === (t === 'expense')));
+  document.querySelectorAll('#typeSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  document.getElementById('trBox').style.display = tr ? '' : 'none';
+  ['amtWrap','catWrap','merchWrap'].forEach(id => document.getElementById(id).style.display = tr ? 'none' : '');
+  document.getElementById('acctWrap').style.display = !tr && multiAcct() ? '' : 'none';
+  if (tr && !document.querySelector('#trRows .trrow')) trInit();
+  updateFx();
   const keep = document.getElementById('fCat').value; fillCatSelect();
   if ([...document.getElementById('fCat').options].some(o => o.value === keep)) document.getElementById('fCat').value = keep;
 }
+// Pick account + category from what you type, until you choose them yourself.
+let acctTouched = false, catTouched = false;
+function autoFill(){
+  if (editing) return;
+  const text = document.getElementById('fMerchant').value + ' ' + document.getElementById('fNote').value;
+  if (!text.trim()) return;
+  if (!acctTouched && multiAcct()){ const a = acctFor(text); if (a) document.getElementById('fAcct').value = a; }
+  if (!catTouched && txType === 'expense'){
+    const c = guessCategoryFor(document.getElementById('fMerchant').value, document.getElementById('fNote').value, state.categories);
+    if ([...document.getElementById('fCat').options].some(o => o.value === c)){ document.getElementById('fCat').value = c; updateFx(); }
+  }
+}
+
+function updateFx(){
+  const fx = txType === 'expense' ? fxOf(document.getElementById('fCat').value) : '';
+  document.getElementById('fxWrap').style.display = fx ? '' : 'none';
+  if (!fx) return;
+  document.getElementById('fFxLabel').textContent = `Amount received (${fx})`;
+  const a = parseFloat(document.getElementById('fAmount').value), f = parseFloat(document.getElementById('fFx').value);
+  document.getElementById('fxRate').textContent = a > 0 && f > 0 ? `Rate: 1 ${cur()} = ${(f / a).toFixed(2)} ${fx}` : '';
+}
+
+/* ----- Transfer / split ----- */
+function trRowHtml(to, amt){
+  return `<div class="trrow row" style="gap:8px;margin-bottom:8px">
+    <select style="flex:1.3;min-width:0" onchange="trTotal()">${acctOptions(to)}</select>
+    <input type="number" inputmode="decimal" step="0.01" placeholder="0.00" value="${amt || ''}" style="flex:1;min-width:0" oninput="trTotal()">
+    <button class="btn ghost" style="width:auto;margin:0;padding:10px 12px" onclick="this.parentNode.remove();trTotal()">✕</button></div>`;
+}
+function trInit(from, to, amt){
+  const accts = getAccounts();
+  document.getElementById('fFrom').innerHTML = acctOptions(from || accts[0].id);
+  const fr = document.getElementById('fFrom').value;
+  const firstOther = (accts.find(a => a.id !== fr) || accts[0]).id;
+  document.getElementById('trRows').innerHTML = trRowHtml(to || firstOther, amt);
+  trTotal();
+}
+function trAddRow(){
+  const used = [...document.querySelectorAll('#trRows select')].map(s => s.value).concat(document.getElementById('fFrom').value);
+  const next = (getAccounts().find(a => !used.includes(a.id)) || getAccounts()[0]).id;
+  document.getElementById('trRows').insertAdjacentHTML('beforeend', trRowHtml(next, ''));
+  trTotal();
+}
+function trTotal(){
+  const rows = [...document.querySelectorAll('#trRows .trrow')];
+  const tot = rows.reduce((s2, r) => s2 + (parseFloat(r.querySelector('input').value) || 0), 0);
+  const from = document.getElementById('fFrom').value;
+  document.getElementById('trTotalTxt').textContent = rows.length ? `Total moved: ${money(tot)} · ${acctName(from)} balance after: ${money(acctBalance(from) - tot + (editing && editing.type === 'transfer' ? Number(editing.amount) : 0))}` : '';
+}
+
 function setAddMode(m){
   document.querySelectorAll('#addModeSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
   document.getElementById('smsBox').style.display = m === 'sms' ? '' : 'none';
@@ -685,10 +892,13 @@ function openAdd(){
   document.getElementById('sheetTitle').textContent = 'Add transaction';
   document.getElementById('addModeSeg').style.display = '';
   document.getElementById('delBtn').style.display = 'none';
+  document.getElementById('trRows').innerHTML = ''; document.getElementById('trAddBtn').style.display = '';
+  document.getElementById('fAcct').innerHTML = acctOptions(settings.lastAcct && getAccounts().some(a => a.id === settings.lastAcct) ? settings.lastAcct : getAccounts()[0].id);
+  acctTouched = false; catTouched = false;
   setType('expense'); setAddMode('manual');
   document.getElementById('fAmount').value = ''; document.getElementById('fMerchant').value = '';
   document.getElementById('fNote').value = ''; document.getElementById('smsText').value = '';
-  document.getElementById('stmtText').value = ''; stmtBack(); document.getElementById('fSalary').checked = false;
+  document.getElementById('stmtText').value = ''; stmtBack(); document.getElementById('fSalary').checked = false; document.getElementById('fFx').value = '';
   document.getElementById('fDate').value = isoDate(new Date());
   showSheet(); setTimeout(() => document.getElementById('fAmount').focus(), 250);
 }
@@ -698,12 +908,17 @@ function openEdit(id){
   document.getElementById('sheetTitle').textContent = 'Edit transaction';
   document.getElementById('addModeSeg').style.display = 'none';
   document.getElementById('delBtn').style.display = '';
+  document.getElementById('trRows').innerHTML = '';
+  document.getElementById('trAddBtn').style.display = x.type === 'transfer' ? 'none' : '';
+  if (x.type === 'transfer') trInit(accountOf(x), x.toAccount, x.amount);
+  document.getElementById('fAcct').innerHTML = acctOptions(accountOf(x));
   setAddMode('manual'); setType(x.type);
-  if (x.type !== 'income' && !catsList().includes(x.category)) document.getElementById('fCat').insertAdjacentHTML('beforeend', `<option value="${esc(x.category)}">${esc(x.category)}</option>`);
+  if (x.type === 'expense' && !catsList().includes(x.category)) document.getElementById('fCat').insertAdjacentHTML('beforeend', `<option value="${esc(x.category)}">${esc(x.category)}</option>`);
   document.getElementById('fCat').value = x.type === 'income' ? 'Income' : x.category;
   document.getElementById('fAmount').value = x.amount; document.getElementById('fMerchant').value = x.merchant || '';
   document.getElementById('fNote').value = x.note || ''; document.getElementById('fDate').value = x.date;
   document.getElementById('fSalary').checked = isSalary(x);
+  document.getElementById('fFx').value = x.fxAmount || ''; updateFx();
   showSheet();
 }
 
@@ -723,10 +938,37 @@ function readSms(){
   document.getElementById('fDate').value = r.date;
   document.getElementById('fNote').value = noteWithSite(r.currency !== cur() ? `Charged in ${r.currency}` : '', siteFor(r.merchant, text));
   document.getElementById('fSalary').checked = r.type === 'income' && /salary|payroll|\bwps\b/i.test(text);
+  const ac = acctFor(text); if (ac) document.getElementById('fAcct').value = ac;
+  acctTouched = catTouched = true;   // keep what the SMS gave us
+  const inr = text.match(/\b(?:INR|Rs\.?|₹)\s?([0-9][0-9,]*(?:\.\d+)?)/i);
+  document.getElementById('fFx').value = inr && r.currency !== 'INR' ? inr[1].replace(/,/g, '') : '';
+  updateFx();
   toast('Read ✓ — check the details and tap Save');
 }
 
+async function submitTransfer(){
+  const from = document.getElementById('fFrom').value;
+  const rows = [...document.querySelectorAll('#trRows .trrow')].map(r => ({ to: r.querySelector('select').value, amount: Math.round((parseFloat(r.querySelector('input').value) || 0) * 100) / 100 }));
+  if (!rows.length || rows.some(r => !(r.amount > 0))){ toast('Enter an amount for each account'); return; }
+  if (rows.some(r => r.to === from)){ toast("From and To can't be the same account"); return; }
+  const date = document.getElementById('fDate').value || isoDate(new Date()), note = document.getElementById('fNote').value.trim();
+  closeSheet();
+  if (editing){
+    const id = editing.id, f = { type:'transfer', category:'Transfer', account: from, toAccount: rows[0].to, amount: rows[0].amount, date, note, merchant:'' };
+    await mutate({}, () => Object.assign(state.txs.find(t => t.id === id), f));
+    toast('Updated ✓'); return;
+  }
+  const now = new Date().toISOString();
+  const txs = rows.map(r => ({ id:newId(), currency:cur(), source:'manual', raw:'', created:now, type:'transfer', category:'Transfer', merchant:'',
+    account: from, toAccount: r.to, amount: r.amount, date, note }));
+  await mutate({}, () => state.txs.push(...txs));
+  if (period.mode === 'cycle') period.cs = cycleFor(date).start;
+  render();
+  toast(`Moved ${money(rows.reduce((s2, r) => s2 + r.amount, 0))} from ${acctName(from)}\n` + rows.map(r => `${money(r.amount)} → ${acctName(r.to)}`).join('\n') + `\n${acctName(from)} balance: ${money(acctBalance(from))}`);
+}
+
 async function submitTx(){
+  if (txType === 'transfer') return submitTransfer();
   const amount = parseFloat(document.getElementById('fAmount').value);
   if (!(amount > 0)){ toast('Enter an amount'); return; }
   const fields = {
@@ -735,8 +977,12 @@ async function submitTx(){
     merchant: document.getElementById('fMerchant').value.trim(),
     note: noteWithSite(document.getElementById('fNote').value, siteFor(document.getElementById('fMerchant').value)),
     date: document.getElementById('fDate').value || isoDate(new Date()),
-    salary: txType === 'income' ? document.getElementById('fSalary').checked : false
+    salary: txType === 'income' ? document.getElementById('fSalary').checked : false,
+    account: document.getElementById('fAcct').value || getAccounts()[0].id, toAccount: ''
   };
+  const fx = txType === 'expense' ? fxOf(fields.category) : '', fxa = parseFloat(document.getElementById('fFx').value);
+  fields.fxCurrency = fx && fxa > 0 ? fx : ''; fields.fxAmount = fx && fxa > 0 ? Math.round(fxa * 100) / 100 : 0;
+  if (acctById(fields.account).kind !== 'savings'){ settings.lastAcct = fields.account; LS.set('bt_settings', settings); }
   closeSheet();
   if (editing){
     const id = editing.id;
@@ -757,7 +1003,7 @@ async function submitTx(){
   }
 }
 /* ---------- Bank statement paste ---------- */
-let stmtRows = [];
+let stmtRows = [], stmtAcct = '';
 function stmtBack(){ document.getElementById('stmtInput').style.display = ''; document.getElementById('stmtPreview').style.display = 'none'; }
 function readStatement(){
   const r = parseStatement(document.getElementById('stmtText').value, state.categories, cur());
@@ -773,10 +1019,22 @@ function readStatement(){
     }
     return Object.assign(x, { dup, pick: !dup });
   });
+  stmtAcct = acctFor(document.getElementById('stmtText').value) || (settings.lastAcct && getAccounts().some(a => a.id === settings.lastAcct) ? settings.lastAcct : getAccounts()[0].id);
+  // a row mentioning another account's digits is probably a transfer between your accounts
+  stmtRows.forEach(x => { const o = acctFor(x.description); if (o && o !== stmtAcct) x.category = (x.type === 'income' ? '__from:' : '__to:') + o; });
+  document.getElementById('stmtAcct').innerHTML = acctOptions(stmtAcct);
+  document.getElementById('stmtAcct').parentNode.querySelector('label[for=stmtAcct]').style.display = document.getElementById('stmtAcct').style.display = multiAcct() ? '' : 'none';
   document.getElementById('stmtInput').style.display = 'none';
   document.getElementById('stmtPreview').style.display = '';
   renderStmt();
   if (r.skipped) toast(`Skipped ${r.skipped} row(s) with no amount (e.g. opening balance).`);
+}
+function stmtOptions(x){
+  const others = getAccounts().filter(a => a.id !== stmtAcct);
+  const tr = others.map(a => { const v = (x.type === 'income' ? '__from:' : '__to:') + a.id;
+    return `<option value="${esc(v)}" ${x.category === v ? 'selected' : ''}>🔁 Transfer ${x.type === 'income' ? 'from' : 'to'} ${esc(a.name)}</option>`; }).join('');
+  if (x.type === 'income') return `<option value="Income">💰 Income</option>` + tr;
+  return catOptions(x.category) + tr;
 }
 function renderStmt(){
   const cats = catsList();
@@ -788,7 +1046,7 @@ function renderStmt(){
           <b class="${x.type === 'income' ? 'amt in' : ''}" style="white-space:nowrap">${x.type === 'income' ? '+' : ''}${money(x.amount)}</b></div>
         <div class="small muted">${new Date(x.date+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}${x.note ? ' · ' + esc(x.note) : ''}</div>
         ${x.dup ? `<div class="dup">⚠︎ ${esc(x.dup)}</div>` : ''}
-        ${x.type === 'income' ? '' : `<select onchange="stmtRows[${i}].category=this.value">${catOptions(x.category)}</select>`}
+        <select onchange="stmtRows[${i}].category=this.value">${stmtOptions(x)}</select>
       </div>
     </div>`).join('');
   const n = stmtRows.filter(x => x.pick).length;
@@ -798,9 +1056,15 @@ function renderStmt(){
 }
 async function importStatement(){
   const now = new Date().toISOString();
-  const txs = stmtRows.filter(x => x.pick).map(x => ({ id:newId(), currency:cur(), source:'statement', raw:x.raw, created:now,
-    amount:x.amount, type:x.type, category:x.type === 'income' ? 'Income' : x.category, merchant:x.merchant, note:x.note, date:x.date,
-    salary: x.type === 'income' && /salary|payroll|\bwps\b/i.test(x.description) }));
+  const txs = stmtRows.filter(x => x.pick).map(x => {
+    const base = { id:newId(), currency:cur(), source:'statement', raw:x.raw, created:now, amount:x.amount, note:x.note, date:x.date };
+    const m = /^__(to|from):(.+)$/.exec(x.category || '');
+    if (m) return Object.assign(base, { type:'transfer', category:'Transfer', merchant:'',
+      account: m[1] === 'to' ? stmtAcct : m[2], toAccount: m[1] === 'to' ? m[2] : stmtAcct });
+    return Object.assign(base, { type:x.type, category:x.type === 'income' ? 'Income' : x.category, merchant:x.merchant, account: stmtAcct, toAccount:'',
+      salary: x.type === 'income' && /salary|payroll|\bwps\b/i.test(x.description) });
+  });
+  settings.lastAcct = stmtAcct; LS.set('bt_settings', settings);
   if (!txs.length) return;
   closeSheet();
   await mutate({}, () => { state.txs.push(...txs); });
@@ -810,8 +1074,52 @@ async function importStatement(){
   toast(`Added ${txs.length} transaction${txs.length > 1 ? 's' : ''} ✓`);
 }
 
+/* ---------- Accounts editor ---------- */
+let acctEditing = -1, acctKind = 'current';
+function setAcctKind(k){ acctKind = k; document.querySelectorAll('#aKindSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === k)); }
+function openAcct(i){
+  acctEditing = i;
+  const a = i >= 0 ? getAccounts()[i] : { name:'', kind:'current', digits:'' };
+  document.getElementById('acctTitle').textContent = i >= 0 ? 'Edit account' : 'New account';
+  document.getElementById('aName').value = a.name; document.getElementById('aDigits').value = a.digits || '';
+  document.getElementById('aWords').value = a.words || '';
+  document.getElementById('aBal').value = a.since ? (Number(a.opening) || 0) : '';
+  document.getElementById('aSince').value = a.since || isoDate(new Date()).slice(0, 8) + '01';
+  setAcctKind(a.kind || 'current');
+  document.getElementById('aDel').style.display = i >= 0 && getAccounts().length > 1 ? '' : 'none';
+  document.getElementById('acctSheet').classList.add('on'); document.getElementById('acctBg').classList.add('on');
+}
+function closeAcct(){ document.getElementById('acctSheet').classList.remove('on'); document.getElementById('acctBg').classList.remove('on'); }
+async function saveAcct(){
+  const name = document.getElementById('aName').value.trim();
+  if (!name){ toast('Give the account a name'); return; }
+  const list = getAccounts().map(a => Object.assign({}, a));
+  if (list.some((a, i) => i !== acctEditing && a.name.toLowerCase() === name.toLowerCase())){ toast('You already have an account called ' + name); return; }
+  const digits = document.getElementById('aDigits').value.split(/[,\s]+/).map(d => d.trim()).filter(Boolean).join(', ');
+  const words = document.getElementById('aWords').value.split(',').map(w => w.trim().toLowerCase()).filter(Boolean).join(', ');
+  const balTxt = document.getElementById('aBal').value.trim(), since = document.getElementById('aSince').value;
+  let a;
+  if (acctEditing >= 0){ a = list[acctEditing]; Object.assign(a, { name, kind: acctKind, digits, words }); }
+  else { a = { id: 'a' + newId(), name, kind: acctKind, digits, words, opening: 0 }; list.push(a); }
+  if (balTxt !== '' && since){ a.opening = Number(balTxt); a.since = since; }
+  closeAcct();
+  await mutate({}, () => { state.accounts = list; });
+  toast(acctEditing >= 0 ? 'Account updated ✓' : `Added ${name} ✓`);
+}
+async function deleteAcct(){
+  const list = getAccounts().map(a => Object.assign({}, a));
+  const a = list[acctEditing]; if (!a || list.length < 2) return;
+  const n = state.txs.filter(t => accountOf(t) === a.id || t.toAccount === a.id).length;
+  if (n){ toast(`${a.name} has ${n} transaction(s). Move or delete them first.`); return; }
+  if (!confirm(`Delete account "${a.name}"?`)) return;
+  list.splice(acctEditing, 1); closeAcct();
+  await mutate({}, () => { state.accounts = list; });
+  toast(`Deleted ${a.name}`);
+}
+function showAcctActivity(name){ document.getElementById('search').value = name; go('activity'); renderActivity(); }
+
 /* ---------- Categories editor ---------- */
-const EMOJIS = ['☕','🍔','🛒','🚗','⛽','💡','📱','🏠','🛍️','👗','🎬','📺','🎮','💊','🏋️','✈️','🏨','🎓','👶','🐾','🎁','💇','🧾','🔁','💼','❤️','🕌','📦','•'];
+const EMOJIS = ['👤','🇮🇳','🐖','💵','💻','☕','🍔','🛒','🚗','⛽','💡','📱','🏠','🛍️','👗','🎬','📺','🎮','💊','🏋️','✈️','🏨','🎓','👶','🐾','🎁','💇','🧾','🔁','💼','❤️','🕌','📦','•'];
 let catEditing = -1;
 function renderCatList(){
   const list = effectiveCategories(state.categories);
@@ -820,9 +1128,10 @@ function renderCatList(){
       <div class="mid"><b>${esc(c.name)}</b><div class="small muted kw">${c.keywords ? esc(c.keywords) : 'No keywords'}</div></div><span class="muted">›</span></div>`).join('');
 }
 function pickEmoji(e){ document.getElementById('cIcon').value = e; document.querySelectorAll('#cEmojis button').forEach(b => b.classList.toggle('on', b.textContent === e)); }
-function openCat(i){
+function openCat(i, presetParent){
   catEditing = i;
-  const c = i >= 0 ? effectiveCategories(state.categories)[i] : { name:'', icon:'📦', keywords:'' };
+  const person = i < 0 && presetParent && fxOf(presetParent);
+  const c = i >= 0 ? effectiveCategories(state.categories)[i] : { name:'', icon: person ? '👤' : '📦', keywords:'' };
   document.getElementById('catTitle').textContent = i >= 0 ? 'Edit category' : 'New category';
   document.getElementById('cName').value = c.name; document.getElementById('cName').disabled = c.name === 'Other';
   document.getElementById('cKw').value = c.keywords || '';
@@ -830,7 +1139,13 @@ function openCat(i){
   const hasKids = c.name && all.some(x => parentOf(x.name, state.categories) === c.name);
   const tops = all.filter(x => !parentOf(x.name, state.categories) && x.name !== c.name && x.name !== 'Other');
   document.getElementById('cParent').innerHTML = '<option value="">— Main category —</option>' + tops.map(t => `<option value="${esc(t.name)}">${esc(t.icon)} ${esc(t.name)}</option>`).join('');
-  document.getElementById('cParent').value = (i >= 0 ? parentOf(c.name, state.categories) : '') || '';
+  document.getElementById('cParent').value = (i >= 0 ? parentOf(c.name, state.categories) : presetParent || '') || '';
+  document.getElementById('cSaving').checked = c.kind === 'saving';
+  document.getElementById('cFx').value = c.fx || '';
+  document.getElementById('cExtra').style.display = document.getElementById('cParent').value || c.name === 'Other' ? 'none' : '';
+  document.getElementById('cKw').placeholder = person ? 'Leave blank to use the name' : 'e.g. anthropic, netflix, spotify';
+  if (person){ document.getElementById('catTitle').textContent = 'New person'; document.getElementById('cName').placeholder = 'Beneficiary name, e.g. Amma'; }
+  else document.getElementById('cName').placeholder = 'e.g. Subscriptions';
   document.getElementById('cParentBox').style.display = hasKids || c.name === 'Other' ? 'none' : '';
   document.getElementById('cEmojis').innerHTML = EMOJIS.map(e => `<button type="button" onclick="pickEmoji('${e}')">${e}</button>`).join('');
   pickEmoji(c.icon || '•');
@@ -852,15 +1167,19 @@ async function saveCat(){
   if (!name){ toast('Give the category a name'); return; }
   if (name === 'Income' || name === 'Overall'){ toast('That name is reserved — pick another'); return; }
   const parent = document.getElementById('cParentBox').style.display === 'none' ? '' : document.getElementById('cParent').value;
+  const kind = !parent && document.getElementById('cSaving').checked ? 'saving' : '';
+  const fxc = !parent ? document.getElementById('cFx').value.trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) : '';
+  let kw = keywords;
+  if (catEditing < 0 && !kw && parent && fxOf(parent)) kw = name.toLowerCase();   // beneficiary name auto-matches remittances
   const list = effectiveCategories(state.categories).map(c => Object.assign({}, c));
   const old = catEditing >= 0 ? list[catEditing] : null;
   if (list.some((c, i) => i !== catEditing && c.name.toLowerCase() === name.toLowerCase())){ toast('You already have a category called ' + name); return; }
   if (old){
-    list[catEditing] = { name, icon, keywords, parent };
+    list[catEditing] = { name, icon, keywords: kw, parent, kind, fx: fxc };
     if (old.name !== name) list.forEach(c => { if (c.parent === old.name) c.parent = name; });   // keep sub-categories attached
   } else {
     const oi = list.findIndex(c => c.name === 'Other');           // keep "Other" last
-    list.splice(oi >= 0 ? oi : list.length, 0, { name, icon, keywords, parent });
+    list.splice(oi >= 0 ? oi : list.length, 0, { name, icon, keywords: kw, parent, kind, fx: fxc });
   }
   if (!list.some(c => c.name === 'Other')) list.push({ name:'Other', icon:'•', keywords:'' });
   closeCat();
@@ -904,8 +1223,9 @@ function saveCurrency(){
 }
 
 function exportCsv(){
-  const head = ['date','type','amount','currency','category','merchant','note','source'];
-  const rows = sortTx(state.txs).map(x => head.map(h => `"${String(x[h] ?? '').replace(/"/g,'""')}"`).join(','));
+  const head = ['date','type','amount','currency','category','merchant','note','source','account','to_account'];
+  const named = x => Object.assign({}, x, { account: acctName(accountOf(x)), to_account: x.type === 'transfer' ? acctName(x.toAccount) : '' });
+  const rows = sortTx(state.txs).map(named).map(x => head.map(h => `"${String(x[h] ?? '').replace(/"/g,'""')}"`).join(','));
   const blob = new Blob([head.join(',') + '\n' + rows.join('\n')], { type:'text/csv' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'budget-' + isoDate(new Date()) + '.csv'; a.click();
 }
@@ -914,7 +1234,7 @@ function exportCsv(){
 document.getElementById('siteList').innerHTML = SITE_NAMES.map(n => `<option value="${n}">`).join('');
 migrateFromSheet();
 refresh();
-seedShoppingSubs(); render();
+seedShoppingSubs(); seedV2(); render();
 fillCatSelect();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>

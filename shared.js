@@ -1,7 +1,7 @@
 /* ===== Shared logic: used by the PWA (browser) AND the Google Apps Script backend ===== */
 
 var CATEGORIES = ['Food & Drink', 'Groceries', 'Transport', 'Bills & Utilities', 'Shopping',
-  'Entertainment', 'Health', 'Travel', 'Transfers', 'Other'];
+  'Entertainment', 'Health', 'Travel', 'Transfers', 'Send Home', 'Savings', 'Other'];
 
 // Order matters: first match wins. Edit freely to suit where you spend.
 var CATEGORY_RULES = [
@@ -102,23 +102,27 @@ function parseSms(text, now) {
 }
 
 /** Totals for one month (YYYY-MM). */
-function summarize(txs, budgets, month) {
-  var byCat = {}, spent = 0, income = 0;
+function summarize(txs, budgets, month, cats) {
+  var byCat = {}, spent = 0, income = 0, saved = 0;
   txs.forEach(function (x) {
     if (monthKey(x.date) !== month) return;
     var a = Number(x.amount) || 0;
+    if (x.type === 'transfer') return;            // moving money between your own accounts isn't spending
     if (x.type === 'income') { income += a; return; }
-    spent += a;
     byCat[x.category] = (byCat[x.category] || 0) + a;
+    if (cats !== undefined && isSavingCat(x.category, cats)) { saved += a; return; }  // savings aren't spending
+    spent += a;
   });
-  return { month: month, spent: spent, income: income, byCat: byCat, overall: Number(budgets.Overall) || 0 };
+  return { month: month, spent: spent, income: income, saved: saved, byCat: byCat, overall: Number(budgets.Overall) || 0 };
 }
 
 function fmtMoney(n, cur) { return (cur || 'AED') + ' ' + (Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
 
 /** Short status text after adding a transaction (shown as the iPhone notification / in-app toast). */
 function alertMessage(tx, txs, budgets, currency, cats) {
-  var s = summarize(txs, budgets, monthKey(tx.date));
+  var s = summarize(txs, budgets, monthKey(tx.date), cats);
+  if (cats !== undefined && tx.type === 'expense' && isSavingCat(tx.category, cats))
+    return '🐖 Saved ' + fmtMoney(tx.amount, currency || 'AED') + ' (' + tx.category + ')\nSaved so far: ' + fmtMoney(s.saved, currency || 'AED');
   var cur = currency || tx.currency || 'AED';
   var parts = [];
   var head = (tx.type === 'income' ? '+' : '') + fmtMoney(tx.amount, cur) + (tx.merchant ? ' · ' + tx.merchant : '') + (tx.type === 'income' ? '' : ' (' + tx.category + ')');
@@ -156,7 +160,12 @@ function alertMessage(tx, txs, budgets, currency, cats) {
 function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
 /* ===================== Custom categories ===================== */
-var DEFAULT_ICONS = {'Food & Drink':'☕','Groceries':'🛒','Transport':'🚗','Bills & Utilities':'💡','Shopping':'🛍️','Entertainment':'🎬','Health':'💊','Travel':'✈️','Transfers':'🔁','Other':'•'};
+var DEFAULT_ICONS = {'Food & Drink':'☕','Groceries':'🛒','Transport':'🚗','Bills & Utilities':'💡','Shopping':'🛍️','Entertainment':'🎬','Health':'💊','Travel':'✈️','Transfers':'🔁','Send Home':'🇮🇳','Savings':'🐖','Other':'•'};
+// Extra settings for some starting categories: kind 'saving' = not counted as spending; fx = currency the money arrives in.
+var DEFAULT_EXTRA = {
+  'Send Home': { fx: 'INR', keywords: 'remittance, remit, western union, al ansari, lulu exchange, uae exchange, wall street exchange, al fardan' },
+  'Savings': { kind: 'saving' }
+};
 
 // Sub-categories that live under Shopping. Keywords put matching merchants there automatically.
 var DEFAULT_SUBS = [
@@ -164,7 +173,9 @@ var DEFAULT_SUBS = [
   { name: 'Personal', icon: '🧴', keywords: '', parent: 'Shopping' },
   { name: 'Beauty',   icon: '💄', keywords: 'sephora, faces, bath & body, huda beauty, mac cosmetics, nykaa', parent: 'Shopping' },
   { name: 'Clothing', icon: '👗', keywords: 'max, zara, h&m, splash, r&b, lc waikiki, defacto, max fashion', parent: 'Shopping' },
-  { name: 'Reyu',     icon: '🛍️', keywords: 'reyu', parent: 'Shopping' }
+  { name: 'Reyu',     icon: '🛍️', keywords: 'reyu', parent: 'Shopping' },
+  { name: 'Cash savings',   icon: '💵', keywords: 'cash saving', parent: 'Savings' },
+  { name: 'Online savings', icon: '💻', keywords: 'online saving', parent: 'Savings' }
 ];
 
 // Shopping sites: not categories — the site name is saved as the transaction's note.
@@ -196,8 +207,9 @@ function noteWithSite(note, site) {
 function defaultCategories() {
   var out = [];
   CATEGORIES.forEach(function (c) {
-    out.push({ name: c, icon: DEFAULT_ICONS[c] || '•', keywords: '', parent: '' });
-    if (c === 'Shopping') DEFAULT_SUBS.forEach(function (sc) { out.push({ name: sc.name, icon: sc.icon, keywords: sc.keywords, parent: sc.parent }); });
+    var ex = DEFAULT_EXTRA[c] || {};
+    out.push({ name: c, icon: DEFAULT_ICONS[c] || '•', keywords: ex.keywords || '', parent: '', kind: ex.kind || '', fx: ex.fx || '' });
+    DEFAULT_SUBS.forEach(function (sc) { if (sc.parent === c) out.push({ name: sc.name, icon: sc.icon, keywords: sc.keywords, parent: sc.parent }); });
   });
   return out;
 }
@@ -210,6 +222,17 @@ function parentOf(name, cats) {
   }
   return '';
 }
+/** Category (or its main category) has a setting such as kind / fx. */
+function catSetting(name, key, cats) {
+  var list = effectiveCategories(cats), c = null, i;
+  for (i = 0; i < list.length; i++) if (list[i].name === name) c = list[i];
+  if (!c) return '';
+  if (c[key]) return c[key];
+  var p = parentOf(name, cats);
+  for (i = 0; i < list.length; i++) if (list[i].name === p && list[i][key]) return list[i][key];
+  return '';
+}
+function isSavingCat(name, cats) { return catSetting(name, 'kind', cats) === 'saving'; }
 function effectiveCategories(cats) { return cats && cats.length ? cats : defaultCategories(); }
 /** Category names, always ending with "Other". */
 function categoryNames(cats) {
